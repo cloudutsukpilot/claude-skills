@@ -2,7 +2,7 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
-## software-factory 0.5.0 — 2026-11-29
+## software-factory 0.6.0 — 2026-11-29
 
 - Plans, phases and sub-tasks in the feature format (`reference/feature-format.md`): an optional `phase:`
   names the plan phase a feature delivers, as `<plan slug>/<phase number>` (`plan/11`, `blog-ux/2`: the plan
