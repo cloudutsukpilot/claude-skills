@@ -97,8 +97,8 @@ Is a feature ready to run with nobody to ask? Run it before a feature is queued:
 opened or merged (a file path on the branch), or for a feature on the base branch (its number).
 
 1. `factory.py check <feature>`. It checks the fixed rules (frontmatter, `status: ready`, non-empty
-   **What**, **Why** and **Done when**, a `component:` that exists in `docs/project.yaml`, the repo set up
-   for the factory) and prints `problems:`, a `folder:` and a `prompt:` line. If it lists problems,
+   **What**, **Why** and **Done when**, a `component:` that exists in `docs/project.yaml`, the shape of
+   `phase:`, `subtasks:` and `agent:` when present, the repo set up for the factory) and prints `problems:`, a `folder:` and a `prompt:` line. If it lists problems,
    report them and stop.
 2. Spawn intake with the `prompt:` line followed by `Check this feature.` It writes `intake.md` in that
    folder; no job is created.

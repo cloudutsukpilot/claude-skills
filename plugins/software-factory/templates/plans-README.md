@@ -17,4 +17,5 @@ under `### Waiting on the owner`, with the exact command or decision. Update the
 as each piece of work, and again after each merge.
 
 Feature files in `docs/features/` that deliver a step name the plan in their `plan:` field, and the step's row
-links the feature file.
+links the feature file. A feature names its step with `phase: <plan file stem>/<#>` (for example
+`phase: reading-time/1`), so keep the `#` of a step once it is used.
