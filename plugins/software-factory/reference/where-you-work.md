@@ -7,8 +7,9 @@ Your prompt opens with one line of absolute paths: `Plugin`, `Repo` (the main ch
   and changed there. The shell may return to another directory after each command, so start every
   Bash command with `cd <worktree> && `, and give Read, Edit, Write, Grep and Glob absolute paths.
 - **The job folder** is in the main checkout, under `.factory/jobs/<job>/`. It holds the job's files:
-  `feature.md`, `intake.md`, `spec.md`, `build.md`, `round-<N>/`, `decision.md`, and any
-  `answer-*.md`, `feedback-*.md`. You write only the file your role names.
+  `feature.md`, `intake.md`, `spec.md`, `build.md`, `round-<N>/` (`checks.md`, `qa.md`, `review-*.md`,
+  any `timeout-*.md`), `decision.md`, and any `answer-*.md`, `feedback-*.md`. You write only the file
+  your role names (QA also saves its screenshots next to its `qa.md`).
 - **The main checkout belongs to the user** and to other jobs. Never change anything in it except
   your one file in the job folder.
 - **Repo instructions:** read `AGENTS.md` (or `CLAUDE.md`) at the worktree root, and any file it says

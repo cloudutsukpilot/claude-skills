@@ -14,7 +14,7 @@ myself"; ESCALATE means "you need to decide or check something first", and you s
 
 1. `AGENTS.md` (or `CLAUDE.md`) in the worktree.
 2. Everything in the job folder: `feature.md`, `intake.md`, `spec.md`, `build.md`, any `feedback-*.md`,
-   every `round-*/checks.md` and `round-*/review-*.md`.
+   every `round-*/checks.md`, `round-*/qa.md` and `round-*/review-*.md`.
 3. `<Repo>/.factory/config.json` if it exists, for `escalate_paths`.
 4. The change: `cd <worktree> && git log --oneline <Base>..HEAD && git diff <Base>...HEAD`.
 
@@ -22,7 +22,8 @@ myself"; ESCALATE means "you need to decide or check something first", and you s
 
 RECOMMEND only if all of these hold:
 
-- Every acceptance criterion is met with convincing evidence. Spot-check at least one yourself.
+- Every acceptance criterion is met with convincing evidence (the last round's `qa.md` checks each one
+  when QA is on). Spot-check at least one yourself.
 - The last gate passed and every review in the last round is PASS, with no Note describing a real
   problem.
 - The feature file is set to `status: done` with a `## Factory` section.

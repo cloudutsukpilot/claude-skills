@@ -2,6 +2,30 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.7.0 — 2026-11-29
+
+- A `qa` stage between a passing gate and the reviewers. The new `qa` agent (`agents/qa.md`, Sonnet by default,
+  `models.qa`) exercises every numbered acceptance criterion in `spec.md`: the command or tests that cover it, the
+  app or CLI on the job's own port, Playwright for a page when the repo has it (`qa.ui`: `auto`, `playwright` or
+  `none`; `qa.commands` for how to run the app). It writes `round-N/qa.md` with one line per criterion,
+  `N. [x]|[ ] <criterion> — <evidence>`, and screenshots next to it.
+- `factory.py qa-done <job>` checks the report against the spec (every criterion, in order, each with evidence;
+  the verdict matching the boxes) and moves the job: all `[x]` → `review`, any `[ ]` → `build` with the report as
+  the next round's input (counted against `max_rounds`), or `needs-human` when the rounds are used up. The gate
+  moves a passing job to `qa`; `qa.enabled: false` keeps the old gate → review flow.
+- The published status shows `stage: qa`, and `subtasks.done` counts the criteria the newest `qa.md` marks `[x]`
+  (`build.md` before QA has run, as before). The builder, reviewers and approver read `qa.md`.
+- Recovery. `factory.py started <job> <step>` records when an agent step starts; `factory.py retry <job> <step>`
+  counts a failed step (rate limit, API error, no output file) and sets the next attempt after
+  `recovery.backoff_minutes` (1, 5, 15), up to `recovery.retries` (3), then `needs-human`; `factory.py wait`
+  sleeps until it is due. `factory.py watch` reports a builder past `recovery.build_timeout_minutes` (60) or QA
+  past `recovery.qa_timeout_minutes` (30); `factory.py timeout` records it, writes the agent's last state to
+  `round-N/timeout-<step>-k.md` and allows one more attempt, then `needs-human`. Every retry and timeout is in
+  the job's history. `factory.py recover <job>` (`/factory recover`) sends a job recovery gave up on back to its
+  stage. The orchestrator's rules for all of it, including non-interactive runs, are in `SKILL.md` section 3a.
+- `/factory check`'s feature format notes how to write **Done when** lines that QA can exercise.
+- Tests: `tests/test_qa_recovery.py`.
+
 ## software-factory 0.6.0 — 2026-11-29
 
 - Plans, phases and sub-tasks in the feature format (`reference/feature-format.md`): an optional `phase:`

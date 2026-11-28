@@ -59,7 +59,13 @@ narrow it to a first slice that fits one pull request, and asks when only you ca
 
 A feature that runs **unattended** (CI, or `FACTORY_NON_INTERACTIVE=1`) also needs `## Why` and a
 `## Done when` with checks a reviewer can verify, because nobody can answer intake's questions during the
-run. `/factory check <feature>` checks this, and runs intake as a preflight that asks its questions
+run.
+
+Write each **Done when** line as something a person could do and see: "`npm test` passes", "`/settings` shows
+a theme toggle, and the choice survives a reload", "`mytool --help` lists `export`". The spec turns them into
+numbered acceptance criteria, and the QA step runs every one of them (a command, the app on its own port,
+Playwright for a page) before any reviewer looks: a line like "works well" or "is clean" can't be exercised
+and fails QA. `/factory check <feature>` checks this, and runs intake as a preflight that asks its questions
 now, while you can answer them in the file.
 
 ## Status

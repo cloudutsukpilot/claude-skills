@@ -41,14 +41,21 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 |---|---|---|
 | `base_branch` | `main` | Branch jobs start from and PRs target. |
 | `concurrency` | `2` | Jobs `/factory run` works on at once. |
-| `max_rounds` | `3` | Build rounds (gate + review) before the job goes to you. |
-| `models` | intake, spec, builder, approver: `opus` | Model per fixed role. |
+| `max_rounds` | `3` | Build rounds (gate + QA + review) before the job goes to you. A failed gate, failed QA or review changes each use one. |
+| `models` | intake, spec, builder, approver: `opus`; qa: `sonnet` | Model per fixed role. |
 | `routing` | low: code `sonnet`; medium: code `sonnet`; high: code `opus` | Code reviewer's model by intake's risk rating. |
 | `surface_reviewers` | ui: `sonnet`, security: `opus`, infra: `opus`, docs: `sonnet` | Reviewer that joins when intake flags that surface. |
 | `always_reviewers` | `[]` | Surfaces reviewed on every job, e.g. `["docs"]` in a repo whose rules ask for doc updates with every change. |
 | `protected_paths` | `.factory/**`, `.github/workflows/**` | A branch that changes these fails the gate. |
 | `escalate_paths` | `[]` | Globs where any change makes the approver escalate, e.g. `apps/**` where a merge deploys. |
 | `publish_status` | `true` | Publish each job's status on its PR: the `factory` commit status and one status comment with `factory-status/v1` JSON (plugin README, "Job status on the pull request"). Best effort; `false` turns it off. |
+| `qa.enabled` | `true` | Run the QA step after a passing gate: each acceptance criterion exercised, `round-N/qa.md`. `false` goes from the gate straight to the reviewers. |
+| `qa.ui` | `auto` | How QA checks criteria on a page: `playwright` (drive it, save screenshots), `none` (read the rendered HTML), or `auto` (Playwright when the repo has it in `package.json` or its Python dependencies). |
+| `qa.commands` | `[]` | Commands QA uses to run the app or CLI, e.g. `["npm run dev -- --port $PORT"]`, when AGENTS.md doesn't say. QA starts them on its own port and stops them. |
+| `recovery.retries` | `3` | Retries of a failed agent step (rate limit, API or connection error, no output file) before the job goes to `needs-human`. |
+| `recovery.backoff_minutes` | `[1, 5, 15]` | Wait before retry 1, 2, 3, …; the last value repeats. |
+| `recovery.build_timeout_minutes` | `60` | A builder still running after this is stopped and started once more with its last state; a second timeout goes to `needs-human`. |
+| `recovery.qa_timeout_minutes` | `30` | The same for the QA step. |
 
 ## lenses/<reviewer>.md
 
