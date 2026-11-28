@@ -17,6 +17,17 @@ Versions are per plugin and tagged `<plugin>-v<version>`.
   is `claude` or `copilot`. Tests: `plugins/software-factory/tests/test_feature_format.py`.
 - The feature template and the plans README mention `phase:` and `subtasks:`.
 
+## software-factory 0.5.0 — 2026-11-29
+
+- The factory refuses to merge in code. `factory.py merge …` always exits 1 with `REFUSED: the software
+  factory never merges`, and every `gh` call `factory.py` makes is checked first: `gh pr merge`, a REST
+  `pulls/<n>/merge` or `merges` call, and the GraphQL `mergePullRequest`, `enablePullRequestAutoMerge` and
+  `mergeBranch` mutations are refused before they run. A session's token may now be the owner's own
+  (homelab-gitops ADR 0128), which GitHub Free lets merge a private repo's pull requests.
+- The README's *Never merges* lists the deny rules a session that runs `/factory` should have, and the
+  orchestrator's rules name the merge calls it must never make.
+- Tests: `tests/test_never_merge.py`.
+
 ## software-factory 0.4.0 — 2026-11-29
 
 - Job status on the pull request. Once a job has a PR, every stage change (and finish, feedback and reject)
