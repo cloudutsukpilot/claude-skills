@@ -21,5 +21,6 @@
   },
   "always_reviewers": [],
   "protected_paths": [".factory/**", ".github/workflows/**"],
-  "escalate_paths": []
+  "escalate_paths": [],
+  "publish_status": true
 }

@@ -48,6 +48,7 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `always_reviewers` | `[]` | Surfaces reviewed on every job, e.g. `["docs"]` in a repo whose rules ask for doc updates with every change. |
 | `protected_paths` | `.factory/**`, `.github/workflows/**` | A branch that changes these fails the gate. |
 | `escalate_paths` | `[]` | Globs where any change makes the approver escalate, e.g. `apps/**` where a merge deploys. |
+| `publish_status` | `true` | Publish each job's status on its PR: the `factory` commit status and one status comment with `factory-status/v1` JSON (plugin README, "Job status on the pull request"). Best effort; `false` turns it off. |
 
 ## lenses/<reviewer>.md
 

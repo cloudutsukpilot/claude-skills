@@ -2,6 +2,21 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.4.0 — 2026-11-29
+
+- Job status on the pull request. Once a job has a PR, every stage change (and finish, feedback and reject)
+  publishes its status there, so a board can show jobs that ran on a CI runner, whose `.factory/jobs/` is gone:
+  a commit status `factory` on the PR head (`pending` while running, `success` on recommend, `failure` when it
+  needs you or was rejected, `error` when `factory.py` crashed; description like `build · round 2/3 · 3/5
+  subtasks`) and one PR comment, edited in place, starting with `<!-- portfolio-factory-status -->` and holding a
+  `factory-status/v1` JSON block (job, feature, branch, stage, round, subtasks, outcome, updated, trace URL).
+- Best effort through `gh api`: a failure is a warning and never fails the job. Config `publish_status` (default
+  `true`) turns it off; `factory.py publish <job>` publishes again; `FACTORY_PUBLISH_DRY_RUN=1` prints instead of
+  sending.
+- Commit statuses rather than a check run: the Checks API takes only GitHub App tokens, and the factory runs with
+  the owner's token.
+- First tests for the plugin: `plugins/software-factory/tests/test_status.py` (unittest, stdlib only).
+
 ## interactive-diagrams 1.12.0 — 2026-11-24
 
 - The sidebar opens folded on every page load (to the strip of zoom, Fit and fullscreen buttons), so

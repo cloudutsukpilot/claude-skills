@@ -22,11 +22,17 @@ Usage:
   factory.py prompt <job> <role>        the opening line every agent prompt starts with
   factory.py check <feature>            is a feature ready to run unattended? fixed rules, then the folder and
                                         prompt line for intake's preflight (a file path, or a feature on the base)
+  factory.py publish <job>              publish the job's status on its PR again (done on every move anyway)
 
 <job> is a job id (004-dark-mode) or its number (4).
 
 FACTORY_NON_INTERACTIVE=1 (CI): nobody answers during the run. Every prompt line says `Mode: non-interactive`,
 and the agents decide with stated assumptions instead of stopping to ask.
+
+Once a job has a PR, every move publishes its status there (config `publish_status`, default true): a commit
+status `factory` on the PR head and one PR comment, edited in place, with a `factory-status/v1` JSON block.
+Publishing is best effort: a failure prints a warning and never fails the job. FACTORY_PUBLISH_DRY_RUN=1
+prints what would be sent instead of sending it.
 """
 
 import fcntl
@@ -59,6 +65,14 @@ NON_INTERACTIVE = os.environ.get("FACTORY_NON_INTERACTIVE") == "1"
 # Sections a feature needs before it runs unattended: reviewers and the approver judge against Done when.
 REQUIRED_SECTIONS = ("What", "Why", "Done when")
 WAITING = {"needs-info", "recommended", "needs-human"}
+
+# Status published on the PR (contract factory-status/v1, read by portfolio-map).
+STATUS_MARKER = "<!-- portfolio-factory-status -->"
+STATUS_SCHEMA = "factory-status/v1"
+STATUS_CONTEXT = "factory"
+# Internal stage -> published stage; the others are published as they are.
+PUBLIC_STAGE = {"approve": "approver", "recommended": "done", "merged": "done", "closed": "rejected"}
+CURRENT = None  # the last job read, so a crash can be published on its PR
 
 
 class Refused(Exception):
@@ -154,7 +168,9 @@ def resolve(job):
 
 
 def read_job(job):
-    return json.loads((jobs_dir() / job / "job.json").read_text())
+    global CURRENT
+    CURRENT = json.loads((jobs_dir() / job / "job.json").read_text())
+    return CURRENT
 
 
 def write_job(data):
@@ -175,6 +191,7 @@ def move(data, stage, note=""):
     data["stage"] = stage
     data.setdefault("history", []).append({"at": now(), "stage": stage, **({"note": note} if note else {})})
     write_job(data)
+    publish_status(data)
 
 
 def changed_files(data):
@@ -190,6 +207,132 @@ def matches(paths, globs):
 
 def gh_repo():
     return sh("gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner", cwd=REPO)
+
+
+# ---------------------------------------------------------------- status on the PR
+
+def numbered(text, heading):
+    """The numbered list items under `## <heading>` in Markdown text."""
+    m = re.search(rf"^##\s+{re.escape(heading)}\s*$(.*?)(?=^##\s|\Z)", text, re.M | re.S)
+    return re.findall(r"^\s*\d+[.)]\s+(.*)$", m.group(1), re.M) if m else []
+
+
+def subtasks(spec_text, build_text):
+    """Acceptance criteria in spec.md, and those build.md marks [x]; None when the spec has none."""
+    total = len(numbered(spec_text or "", "Acceptance criteria"))
+    if not total:
+        return None
+    done = sum(1 for item in numbered(build_text or "", "Acceptance criteria")
+               if re.match(r"\[[xX]\]", item.strip()))
+    return {"done": min(done, total), "total": total}
+
+
+def trace_url(env):
+    keys = ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")
+    if all(env.get(k) for k in keys):
+        return f"{env['GITHUB_SERVER_URL'].rstrip('/')}/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}"
+    return None
+
+
+def status_payload(data, max_rounds, subs, updated, trace):
+    """The factory-status/v1 JSON for a job."""
+    stage = data["stage"]
+    # While building, the round shown is the one being built; the gate counts it when it runs.
+    rnd = data.get("round", 0) + (1 if stage == "build" else 0)
+    outcome = {"recommended": "recommend", "merged": "recommend", "needs-human": "escalate",
+               "rejected": "rejected", "closed": "rejected"}.get(stage)
+    return {
+        "schema": STATUS_SCHEMA, "job": data["id"], "feature": data["id"][:3],
+        "feature_file": data.get("feature_path"), "branch": data.get("branch"),
+        "stage": PUBLIC_STAGE.get(stage, stage), "round": rnd,
+        "max_rounds": data.get("round_start", 0) + max_rounds, "subtasks": subs,
+        "outcome": outcome, "updated": updated, "trace_url": trace,
+    }
+
+
+def commit_state(data, crashed=False):
+    if crashed:
+        return "error"
+    stage = data["stage"]
+    if stage in ("recommended", "merged"):
+        return "success"
+    if stage in ("needs-human", "rejected", "closed"):
+        return "failure"
+    return "pending"
+
+
+def status_description(payload, crashed=False):
+    parts = [payload["stage"], f"round {payload['round']}/{payload['max_rounds']}"]
+    if payload["subtasks"]:
+        parts.append(f"{payload['subtasks']['done']}/{payload['subtasks']['total']} subtasks")
+    if payload["outcome"] and payload["outcome"] != payload["stage"]:
+        parts.append(payload["outcome"])
+    text = ("factory crashed · " if crashed else "") + " · ".join(parts)
+    return text if len(text) <= 140 else text[:139] + "…"
+
+
+def status_comment_body(payload, description):
+    when = payload["updated"]
+    trace = f" · [run]({payload['trace_url']})" if payload["trace_url"] else ""
+    return (f"{STATUS_MARKER}\n**Software factory** `{payload['job']}`: {description} (updated {when}){trace}\n\n"
+            f"```json\n{json.dumps(payload, indent=2)}\n```\n")
+
+
+def find_status_comment(comments):
+    """Id of the first comment whose body starts with the marker; comments are dicts with id and body."""
+    for c in comments:
+        if (c.get("body") or "").lstrip().startswith(STATUS_MARKER):
+            return c["id"]
+    return None
+
+
+def gh_api(*args, body=None):
+    r = subprocess.run(["gh", "api", *args, *(["--input", "-"] if body is not None else [])], cwd=REPO,
+                       capture_output=True, text=True, timeout=60,
+                       **({"input": json.dumps(body)} if body is not None else {"stdin": subprocess.DEVNULL}))
+    if r.returncode != 0:
+        raise Refused(f"gh api {' '.join(args)}: {(r.stderr or r.stdout).strip()}")
+    return r.stdout
+
+
+def publish_status(data, crashed=False):
+    """Best effort: the commit status and the status comment on the job's PR. Never raises."""
+    if not data.get("pr"):
+        return
+    try:
+        cfg = load_config()
+        if not cfg.get("publish_status", True):
+            return
+        d = jobs_dir() / data["id"]
+        read = lambda n: (d / n).read_text() if (d / n).exists() else ""
+        payload = status_payload(data, cfg["max_rounds"], subtasks(read("spec.md"), read("build.md")), now(),
+                                 trace_url(os.environ))
+        desc = status_description(payload, crashed)
+        state = {"state": commit_state(data, crashed), "context": STATUS_CONTEXT, "description": desc,
+                 "target_url": payload["trace_url"] or data.get("pr_url")}
+        body = status_comment_body(payload, desc)
+        if os.environ.get("FACTORY_PUBLISH_DRY_RUN") == "1":
+            print(f"publish (dry run) PR #{data['pr']}: status {json.dumps(state)}\n{body}", file=sys.stderr)
+            return
+        repo, pr = gh_repo(), data["pr"]
+        sha = gh_api(f"repos/{repo}/pulls/{pr}", "--jq", ".head.sha").strip()
+        gh_api("-X", "POST", f"repos/{repo}/statuses/{sha}", body=state)
+        out = gh_api("--paginate", f"repos/{repo}/issues/{pr}/comments", "--jq", ".[] | {id, body} | @json")
+        cid = find_status_comment(json.loads(line) for line in out.splitlines() if line.strip())
+        if cid:
+            gh_api("-X", "PATCH", f"repos/{repo}/issues/comments/{cid}", body={"body": body})
+        else:
+            gh_api("-X", "POST", f"repos/{repo}/issues/{pr}/comments", body={"body": body})
+    except Exception as e:  # noqa: BLE001 - publishing must never fail the job
+        print(f"warning: could not publish the status of {data['id']} on PR #{data['pr']}: {e}", file=sys.stderr)
+
+
+def cmd_publish(job):
+    data = read_job(resolve(job))
+    if not data.get("pr"):
+        raise Refused(f"{data['id']} has no PR yet; its status is published once the PR is opened")
+    publish_status(data)
+    print(f"{data['id']}: published {PUBLIC_STAGE.get(data['stage'], data['stage'])} on PR #{data['pr']}")
 
 
 # ---------------------------------------------------------------- commands
@@ -685,7 +828,7 @@ def main(argv):
         "advance": (cmd_advance, 2), "gate": (cmd_gate, 1), "review-done": (cmd_review_done, 1),
         "finish": (cmd_finish, 1), "feedback": (cmd_feedback, 1), "answer": (cmd_answer, 1),
         "reject": (cmd_reject, 1), "sync": (cmd_sync, 0), "status": (cmd_status, None),
-        "prompt": (cmd_prompt, 2), "check": (cmd_check, 1),
+        "prompt": (cmd_prompt, 2), "check": (cmd_check, 1), "publish": (cmd_publish, 1),
     }
     if not argv or argv[0] not in cmds:
         print(__doc__)
@@ -700,6 +843,10 @@ def main(argv):
     except Refused as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 1
+    except Exception:
+        if CURRENT:
+            publish_status(CURRENT, crashed=True)
+        raise
     return 0
 
 
