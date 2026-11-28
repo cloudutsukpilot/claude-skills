@@ -2,6 +2,32 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.9.0 — 2026-11-29
+
+- Memory. Each repo keeps its jobs' lessons in `docs/memory/`: `gotchas.md`, `co-changes.md`, `patterns.md` and a
+  `README.md` (templates in `templates/memory/`, format in `reference/memory-format.md`). Entries are
+  `### G-1 <title>` headings with `date`, `source` (job and PR), optional `components` (ids from
+  `docs/project.yaml`), `paths`, `keywords` and `used`, and at most six lines of text. Each file has a line budget
+  (`memory.budget_lines`, 120): over it, the least used and oldest entries are dropped.
+- An `insights` stage between a passing review round and the approver. The new `insights` agent (`agents/insights.md`,
+  `models.insights`, Sonnet) reads the job's history and diff and commits the lessons a later job would need to
+  `docs/memory/` as one commit on the job's branch, or nothing, and writes `insights.md`
+  (`INSIGHTS: UPDATED | NONE`). `factory.py insights-done` checks the commit (one, on the reviewed head, only
+  `docs/memory/`), the format and each new entry's source, counts `used`, prunes to the budget, runs the checks and
+  pushes; → `approve`. Memory never holds a job back: failing checks drop the commit, recovery skips the step after
+  its retries, and `factory.py insights-skip` skips it by hand. Published as stage `review` (description
+  `review · insights`), so `factory-status/v1` readers need no change.
+- Prediction. `factory.py prompt <job> intake|builder` adds a "Before you start" checklist of the memory entries that
+  match the feature's component, the files the feature and spec name, or an entry's keywords (plain matching),
+  also written to the job's `checklist.md` (`memory.checklist_max`, 8). The builder answers each item under
+  `## Before you start` in `build.md`, and `advance … gate` refuses a `build.md` that skips one. `/factory check`
+  writes one for intake's preflight.
+- New commands: `factory.py insights-done`, `insights-skip`, `memory-check [<dir>]` (validate a `docs/memory/`
+  folder) and `checklist <job or feature file>`. `/factory init` also writes `docs/memory/`. Config: `memory.enabled`
+  (true), `memory.budget_lines` (120), `memory.checklist_max` (8), `models.insights` (sonnet). Tests:
+  `tests/test_memory.py`, including two features in a row on a real git repo where the second gets the first's
+  lesson in its builder prompt.
+
 ## software-factory 0.8.0 — 2026-11-29
 
 - Conflict resolver. When the gate finds the job's branch conflicts with its base, the job goes to a new `resolve`

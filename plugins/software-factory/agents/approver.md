@@ -15,7 +15,10 @@ myself"; ESCALATE means "you need to decide or check something first", and you s
 1. `AGENTS.md` (or `CLAUDE.md`) in the worktree.
 2. Everything in the job folder: `feature.md`, `intake.md`, `spec.md`, `build.md`, any `feedback-*.md`,
    every `round-*/checks.md`, `round-*/qa.md` and `round-*/review-*.md`, and `resolve.md` when the resolver
-   merged the base in (check its `medium` confidences and `## Beyond the conflicts`).
+   merged the base in (check its `medium` confidences and `## Beyond the conflicts`), and `insights.md`: the
+   lessons the insights step committed to `docs/memory/` after the reviews (the last commit on the branch; no
+   reviewer saw it). Check that commit changes only `docs/memory/`, holds no secret or private detail, and
+   records lessons rather than restating the feature; a bad entry is a reason to ESCALATE, not to block.
 3. `<Repo>/.factory/config.json` if it exists, for `escalate_paths`.
 4. The change: `cd <worktree> && git log --oneline <Base>..HEAD && git diff <Base>...HEAD`.
 

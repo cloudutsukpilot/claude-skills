@@ -8,6 +8,7 @@
     "builder": "opus",
     "qa": "sonnet",
     "resolver": "opus",
+    "insights": "sonnet",
     "approver": "opus"
   },
   "routing": {
@@ -33,6 +34,11 @@
   "resolve": {
     "enabled": true,
     "retries": 2
+  },
+  "memory": {
+    "enabled": true,
+    "budget_lines": 120,
+    "checklist_max": 8
   },
   "recovery": {
     "retries": 3,

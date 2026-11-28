@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready) go through intake → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
+description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready) go through intake → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
 ---
 
 # Factory
@@ -17,7 +17,8 @@ main checkout (the user's current repo). Write the full command each time: a she
 command (`F="python3 …"; $F queue`) doesn't split into words in zsh.
 
 Reference, read when needed: `$PLUGIN/reference/feature-format.md` (the queue's files),
-`$PLUGIN/reference/repo-setup.md` (`.factory/`, checks, config, lenses).
+`$PLUGIN/reference/repo-setup.md` (`.factory/`, checks, config, lenses), `$PLUGIN/reference/memory-format.md`
+(`docs/memory/`, the checklist, the insights step).
 
 ## 1. The loop
 
@@ -34,6 +35,7 @@ feature (docs/features/NNN-slug.md, status: ready on the base branch)
   → qa: each acceptance criterion exercised, qa.md ───────FAIL┤   (skipped with qa.enabled false)
   → reviewers in parallel (code + routed lenses) ──CHANGES─┘   (max_rounds, then needs-human)
   ▼ all PASS
+  → insights: lessons → docs/memory/, one commit, pushed          (skipped with memory.enabled false)
   → approver → RECOMMEND → PR ready, comment → recommended   ┐ waiting for the user,
              → ESCALATE  → PR ready, comment → needs-human   ┘ who merges or sends feedback
 ```
@@ -46,13 +48,16 @@ feature (docs/features/NNN-slug.md, status: ready on the base branch)
 | qa | `software-factory:qa` | `models.qa` | `round-N/qa.md` (+ screenshots) |
 | resolve | `software-factory:resolver` | `models.resolver` | the merge commit (+ fixes) + `resolve.md` |
 | review | `software-factory:reviewer`, once per lens in `reviewers` | the lens's model | `round-N/review-<lens>.md` |
+| insights | `software-factory:insights` | `models.insights` | one `docs/memory/` commit + `insights.md` |
 | approve | `software-factory:approver` | `models.approver` | `decision.md` |
 
 If the Agent tool lists the plugin's agents under different names, use the listed name for the same
 agent. Pass `model` from the job (`factory.py status <job>` prints `models` and `reviewers`).
 
 **Every agent prompt** is the output of `factory.py prompt <job> <role>` (role: `intake`, `spec-writer`,
-`builder`, `qa`, `resolver`, `reviewer`, `approver`), followed by one line for the step:
+`builder`, `qa`, `resolver`, `reviewer`, `insights`, `approver`), followed by one line for the step. For intake and
+the builder the output can run past the paths line: a **Before you start** block (lessons from `docs/memory/`
+that match the feature, also written to `checklist.md`). Pass the whole output, then the step line:
 
 | Role | Line after the paths |
 |---|---|
@@ -67,6 +72,7 @@ agent. Pass `model` from the job (`factory.py status <job>` prints `models` and 
 | resolver, after a timeout | `Resolve again. Reason: stopped for taking too long; your last state is in timeout-resolver-k.md.` |
 | any step, retried | the same line as the failed attempt, then `This is retry k: the previous attempt failed (<one-line error>).` |
 | reviewer | `Lens: <lens>. Review round N.` (and `Port: <job port + 1>` for `ui`) |
+| insights | `Record the lessons of round N.` |
 | approver | `Decide on round N.` |
 
 Agents reply with one line. Their detail is in their file; don't read it into your context unless
@@ -87,6 +93,8 @@ Set the current repo up (`reference/repo-setup.md`):
    If the repo already has a plan elsewhere (often a single `docs/plan.md`), leave it where it is and add a line
    to `docs/plans/README.md` that links it (`Older plan: [docs/plan.md](../plan.md)`); new plans go in
    `docs/plans/`. Keep an existing `docs/plans/README.md` as it is.
+   Also copy `$PLUGIN/templates/memory/*.md` to `docs/memory/` (a repo that already has the folder keeps it): the
+   insights step adds lessons there and intake and the builder read them (`reference/memory-format.md`).
    Add `.factory/config.json` only for values that differ from `templates/config.json`, for example
    `escalate_paths` for paths that deploy on merge, or `always_reviewers: ["docs"]`.
 3. Offer `.factory/lenses/<lens>.md` for rules specific to this repo that its AGENTS.md states (admission
@@ -201,7 +209,8 @@ the job and tell the user.
   why.
 - **spec**: spawn spec-writer, then `factory.py advance <job> build`.
 - **build**: spawn builder (first round, or later with the reason). Then read the first line of
-  `build.md`: `STATUS: READY` → `factory.py advance <job> gate` (pushes and opens the draft PR);
+  `build.md`: `STATUS: READY` → `factory.py advance <job> gate` (pushes and opens the draft PR; refused when
+  build.md doesn't answer every item of `checklist.md` under `## Before you start`);
   `STATUS: BLOCKED` → `factory.py advance <job> needs-human` and quote the `## Blocked` section to the user.
 - **gate**: `factory.py gate <job>`. It runs the checks and moves the job to `qa` (or straight to `review` when
   the repo sets `qa.enabled` to false), back to `build` (spawn the builder with `Reason: gate failed in
@@ -224,7 +233,13 @@ the job and tell the user.
   line without evidence) follows the rule above: run QA once more with the refusal quoted.
 - **review**: spawn one reviewer per lens in `reviewers`, **all in one message**, so they run in
   parallel. **Wait for all of them**; never start the builder mid-round. Then `factory.py review-done <job>`:
-  → `approve`, `build` (spawn the builder with `Reason: review changes in round-N`) or `needs-human`.
+  → `insights` (every verdict PASS; `approve` when the repo sets `memory.enabled` false), `build` (spawn the
+  builder with `Reason: review changes in round-N`) or `needs-human`.
+- **insights**: spawn the insights agent (`factory.py prompt <job> insights`, then `Record the lessons of round N.`,
+  model `models.insights`). Then `factory.py insights-done <job>`: it checks the one `docs/memory/` commit (format,
+  budget, sources), counts the checklist items the builder used, prunes, runs the checks, pushes, → `approve`. A
+  `REFUSED:` follows the rule above, but memory never stops a job: when it is refused a second time,
+  `echo "<the refusal>" | factory.py insights-skip <job>` drops the commit and moves the job to `approve`.
 - **approve**: spawn approver, then `factory.py finish <job>`: marks the PR ready, posts the decision on it,
   and moves the job to `recommended` or `needs-human` (it escalates on its own when the change touches
   `escalate_paths`).
@@ -233,7 +248,7 @@ the job and tell the user.
 ## 3a. Recovery: failed and stuck agent steps
 
 An agent step is one agent run: intake, spec-writer, builder, qa, resolver, `reviewer:<lens>` (one per lens),
-approver.
+insights, approver.
 Recovery keeps a rate limit or a hung builder from ending a job, and `factory.py` records every attempt in the
 job's history (`factory.py status <job>`, entries with `event`).
 
@@ -254,6 +269,8 @@ a file that exists and is refused (the `REFUSED:` rule above). On a failure:
    `needs-human`, `decision.md` says what failed. Report it with the error; don't retry further. A resolver that
    gave up has its merge undone: `/factory recover` runs the gate again (which starts a fresh merge), and for an
    update the user runs `/factory update` again.
+   Insights is the exception: memory never stops a job, so it prints `skipped: …` instead, and the job has gone on
+   to `approve` without new lessons; run it from **approve**.
 
 **A step that runs too long** (builder, QA, resolver). After spawning one in the background, run
 `factory.py watch <job>` in the background as well. It returns `done` when the step finished (its file was
