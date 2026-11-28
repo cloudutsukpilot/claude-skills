@@ -66,7 +66,8 @@ and opens a PR with them. See [reference/repo-setup.md](reference/repo-setup.md)
 /factory status                 every job: stage, round, reviews, PR
 /factory answer <job> <text>    answer intake's questions on a needs-info job
 /factory feedback <job> <text>  another build round on a job waiting for you
-/factory update <job>           a PR waiting for you fell behind its base: merge the base in (resolver on a conflict)
+/factory update <job> [--pr N]  a PR waiting for you fell behind its base: merge the base in (resolver on a conflict);
+                                a job that ran on a runner is adopted from its PR first
 /factory recover <job>          rerun the step recovery gave up on (a lasting rate limit, a stuck builder)
 /factory reject <job> <reason>  drop a job: closes its PR, removes its worktree
 /factory sync                   mark jobs whose PR you merged or closed
@@ -211,7 +212,21 @@ the resolution in one place to review (`git show --remerge-diff <merge>`).
 clean merge is committed, checked and pushed on its own. A conflict goes to the resolver; if its resolution
 changed nothing beyond the conflict hunks, the job goes back where it was and the approver's verdict stands,
 otherwise it goes through the gate, QA, reviewers and approver again with a fresh round budget. Either way the PR
-stays open for you to merge. `"resolve": {"enabled": false}` sends conflicts to the builder as a gate failure, as
+stays open for you to merge.
+
+**A job that ran elsewhere** (on a runner, so its `.factory/jobs/<job>/` stayed in the runner's pod): `factory.py
+update <job> [--pr N]` adopts it from its open PR first (`factory.py adopt` does only that). It reads the PR (`gh pr
+view`) and its `factory-status/v1` comment and rebuilds a minimal job: the branch (`factory/NNN-slug` or
+`factory/NNN-KEY-slug`, the key kept), the base, the feature file (the status comment's, else the
+`docs/features/NNN-*.md` the PR changes, else the one on the base), the round, and the waiting stage (`done` +
+`recommend` → `recommended`, `escalate` → `needs-human`; with no status comment a ready PR is `recommended` and a
+draft `needs-human`). It refuses a closed PR, a fork, a branch that isn't a factory branch or another job's, and a
+status that says the job is still running or was rejected. The PR is `--pr`, else `FACTORY_UPDATE_PR`, else the
+one open PR on `factory/NNN-*`. `adopted.md` keeps the PR's description and last status for the resolver, which
+has no spec or build notes; and since QA and the reviewers can't run again without a spec, an adopted job whose
+resolution went beyond the conflict hunks stops at `needs-human` (pushed, for the owner to review) instead of
+going to the gate. The published status keeps the subtask counts the job last published. homelab-gitops'
+`portfolio-tasks` `update` task (portfolio-map's *Update branch* on the cluster) runs this on a runner. `"resolve": {"enabled": false}` sends conflicts to the builder as a gate failure, as
 before 0.8.0.
 
 ### Memory and the "Before you start" checklist
@@ -300,8 +315,9 @@ section 3) and runs each agent step with `factory.py run-step <job> <step> --too
 - One `copilot -p "<prompt>" --agent software-factory-<role>` per step: the prompt is `factory.py prompt` plus the
   step line, with `--no-ask-user`, `--no-auto-update`, `--disable-builtin-mcps`, `--output-format json`,
   `--allow-all-tools` (a non-interactive run denies anything it would ask about), the deny rules as `--deny-tool`
-  (`shell(gh pr merge)`, `shell(gh repo|secret|variable|workflow|release)`, `shell(git push)`, `shell(git config)`,
-  `shell(git -c)`), `--secret-env-vars` for the tokens, and `--add-dir` for the plugin, the repo, the job folder and
+  (`shell(gh pr|api|repo|secret|variable|workflow|release)`, `shell(git push)`, `shell(git config)`,
+  `github-mcp-server(merge_pull_request)`; Copilot matches git and gh rules on the first subcommand only, so each
+  names a whole one, and no step needs `gh`), `--secret-env-vars` for the tokens, and `--add-dir` for the plugin, the repo, the job folder and
   the worktree only (paths and URLs stay checked: never `--yolo`). `copilot.models` in `.factory/config.json` maps
   the job's model names to Copilot's; empty keeps Copilot's default.
 - Around every step, whatever the tool does: a `gh` shim first on `PATH` that refuses and logs a merge, git config
@@ -338,7 +354,7 @@ intake's questions come while you can still answer them in the feature file. The
 | Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; the tier decision, the quick spec and the critique check; references and images (recorded at `create`, validated by `check`); worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
 | Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `memory`, `tiers`, `recovery` |
 | Copilot CLI notes | `reference/copilot-cli.md` | What the copilot path relies on, with sources |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py`, `tests/test_tiers.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`), the complexity tiers (the decision, the quick spec, the critique round, routing, references and images, and each tier through both the session's commands and `drive`): `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_adopt.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py`, `tests/test_tiers.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), adopting a runner's job from its PR (a fresh clone, a bare origin and a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`), the complexity tiers (the decision, the quick spec, the critique round, routing, references and images, and each tier through both the session's commands and `drive`): `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 

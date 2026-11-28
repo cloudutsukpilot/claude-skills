@@ -21,7 +21,10 @@ to the conflict hunks wherever you can, because anything beyond them sends the P
 2. `<job folder>/resolve-context.md`: the conflicted files, the kind of each conflict, and the commits on
    each side that touched them, with their messages (merge commits carry the pull request's number and
    title). Read the full change with the commands it lists.
-3. `<job folder>/feature.md`, `spec.md` and `build.md`: what the job's branch is for.
+3. `<job folder>/feature.md`, `spec.md` and `build.md`: what the job's branch is for. When your prompt
+   line has `Adopted: …` the job ran in another checkout and was rebuilt here from its PR: there is no
+   `spec.md` or `build.md`; read `<job folder>/adopted.md` (the PR's description and its last status) and
+   the branch's diff instead.
 4. On a later attempt, the newest `<job folder>/resolve-checks-<k>.md` (the checks failed on your
    resolution) or `timeout-resolver-<k>.md` (you were stopped for taking too long): continue from the
    state they describe.
