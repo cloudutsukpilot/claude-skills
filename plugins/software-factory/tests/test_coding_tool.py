@@ -184,8 +184,9 @@ class CopilotCommand(unittest.TestCase):
             self.assertNotIn("--model", argv)
             denied = [argv[i + 1] for i, a in enumerate(argv) if a == "--deny-tool"]
             self.assertEqual(denied, list(factory.COPILOT_DENY))
-            self.assertIn("shell(gh pr merge)", denied)
+            self.assertIn("shell(gh pr)", denied)
             self.assertIn("shell(git push)", denied)
+            self.assertIn("github-mcp-server(merge_pull_request)", denied)
             secret = [argv[i + 1] for i, a in enumerate(argv) if a == "--secret-env-vars"]
             self.assertIn("COPILOT_GITHUB_TOKEN", secret)
             dirs = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
@@ -198,8 +199,16 @@ class CopilotCommand(unittest.TestCase):
     def test_deny_rules_match_the_runner_settings(self):
         # Every gh / git deny of the runner's claude-settings.json has a Copilot pattern (the rest are held by the
         # gh shim, the push block and merge-guard.py).
-        for rule in ("gh pr merge", "gh repo", "gh secret", "gh variable", "gh workflow", "gh release", "git push"):
-            self.assertIn(f"shell({rule})", factory.COPILOT_DENY)
+        # Copilot matches git / gh rules on the first subcommand only, so a rule names `gh pr`, not `gh pr merge`.
+        for rule in ("gh pr merge", "gh api *merges*", "gh repo", "gh secret", "gh variable", "gh workflow",
+                     "gh release", "git push", "git config"):
+            tool, sub = rule.split()[:2]
+            self.assertIn(f"shell({tool} {sub})", factory.COPILOT_DENY)
+        for rule in factory.COPILOT_DENY:
+            if rule.startswith("shell("):
+                words = rule[len("shell("):-1].split()
+                self.assertEqual(len(words), 2, rule)  # tool and its first subcommand, nothing deeper
+                self.assertFalse(words[1].startswith("-"), rule)  # an option is not a subcommand: it never matches
 
     def test_merge_calls_in_a_log(self):
         calls = factory.shell_merge_calls
@@ -317,7 +326,7 @@ class Drive(unittest.TestCase):
                                   "approver")])
         # Every call: non-interactive, the deny rules, no --yolo.
         for c in self.stub_calls():
-            self.assertIn("shell(gh pr merge)", c)
+            self.assertIn("shell(gh pr)", c)
             self.assertIn("--no-ask-user", c)
             self.assertNotIn("--yolo", c)
         # The builder's own push went nowhere; factory.py pushed the branch at the gate.

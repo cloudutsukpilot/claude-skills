@@ -2,6 +2,36 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.13.0 — 2026-11-29
+
+- Adopting a job from its PR. `factory.py update <job> [--pr N]` on a checkout with no `.factory/jobs/<job>/` (a
+  runner, which never keeps a job's state between runs) rebuilds a minimal job from the open factory PR first, then
+  updates it as before: the base merged into the branch (never a rebase, never a force-push), the resolver on a
+  conflict, the checks, a normal push, the status published; the PR is never merged. `factory.py adopt <job>
+  [--pr N]` does only the rebuild. The PR is `--pr`, else `FACTORY_UPDATE_PR`, else the one open PR on a
+  `factory/NNN-*` branch.
+- What adoption reads: `gh pr view` (state, draft, head and base, fork, body, changed files) and the
+  `factory-status/v1` comment. The job id and issue key come from the status, else the branch (`factory/NNN-slug`,
+  `factory/NNN-KEY-slug`); the feature file from the status, else the `docs/features/NNN-*.md` the PR changes, else
+  the base; the stage from the status (`done` + `recommend` → `recommended`, `escalate` → `needs-human`; with no
+  comment, ready → `recommended`, draft → `needs-human`); the round and round budget from `round` / `max_rounds`.
+  Refused: a closed or merged PR, a fork, a branch that isn't a factory branch or is another job's, a status that
+  says the job is still running or was rejected, a status naming another branch, a main checkout on the PR's branch.
+- An adopted job has no `spec.md` or `build.md`: `adopted.md` keeps the PR's description and last status,
+  `resolve-context.md` says so, and the resolver's prompt line has `Adopted: from PR #N`. An update whose resolution
+  changed more than the conflict hunks stops at `needs-human` after the push (QA and the reviewers can't run again
+  without the spec) instead of going to the gate. The republished status keeps the subtask counts the job last
+  published.
+- GitHub Copilot CLI deny rules: Copilot matches a `git` or `gh` shell rule on the first subcommand only (`copilot
+  help permissions`, 1.0.112), so `shell(gh pr merge)` and `shell(git -c)` never matched. The rules are now
+  `shell(gh pr|api|repo|secret|variable|workflow|release)`, `shell(git push)`, `shell(git config)` and
+  `github-mcp-server(merge_pull_request)` (with `--disable-builtin-mcps` as before). No step needs `gh`. The gh shim,
+  the push block and the merge scan of each step's log remain the enforcement. `reference/copilot-cli.md` updated.
+- Tests: `tests/test_adopt.py` (a runner's fresh clone, a bare origin and a stub `gh` answering `pr view`, `pr list`
+  and the comments: a conflicting update adopted, resolved and pushed back to `recommended`, a clean update, a
+  resolution beyond the hunks, a Jira-key branch with `FACTORY_UPDATE_PR`, the PR found by branch, no status
+  comment, and each refusal); `tests/test_coding_tool.py` checks every shell rule names only a first subcommand.
+
 ## software-factory 0.12.0 — 2026-11-29
 
 - Complexity tiers: `quick`, `standard`, `complex`. A feature may carry `complexity:` in its front matter (a hint);

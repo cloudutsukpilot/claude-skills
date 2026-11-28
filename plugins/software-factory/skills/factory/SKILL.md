@@ -190,7 +190,17 @@ job from **build** (a fresh round budget).
 
 For a `recommended` or `needs-human` job whose PR has fallen behind its base or conflicts with it after other
 merges (portfolio-map's *Update branch* runs the same command). `factory.py update <job>` merges the base into the
-job's branch in its worktree; the PR stays where it was and nobody merges it:
+job's branch in its worktree; the PR stays where it was and nobody merges it.
+
+**A job that ran somewhere else** (a runner, another machine) has no `.factory/jobs/<job>/` here. `update` then
+adopts it from its open PR first: the PR is `--pr N` (`/factory update 014 --pr 52`), else `FACTORY_UPDATE_PR`,
+else the one open PR on a `factory/NNN-*` branch. It reads the branch, base, feature file, issue key and the waiting
+stage from the PR and its status comment, and refuses a PR that isn't a factory PR, is closed, comes from a fork, or
+whose status says the job is still running. The adopted job has no `spec.md` or `build.md`; `adopted.md` holds the
+PR's description and last status, and the resolver's prompt line says `Adopted: …`. Run `factory.py adopt <job>
+[--pr N]` alone to rebuild it without updating. The main checkout must be on the base branch, not the PR's.
+
+What `update` prints:
 
 - `already up to date` or `merged … (no conflicts), checks pass, pushed`: done, the job is where it was. Tell the
   user in one line.
@@ -199,6 +209,8 @@ job's branch in its worktree; the PR stays where it was and nobody merges it:
   reviews and approver when the resolution changed code beyond them.
 - `→ needs-human`: the merge was undone and nothing pushed; `decision.md` says why (the approver's earlier
   decision is kept in `decision-before-update.md`). Report it.
+- An adopted job whose resolution changed more than the conflict hunks goes to `needs-human` after the push, not
+  to the gate: its spec isn't here for QA and the reviewers, so the owner reviews the merge commit.
 
 ### /factory recover <job>
 

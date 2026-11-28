@@ -18,8 +18,12 @@ Usage:
                                         a branch that conflicts with its base → resolve (base merged in, unfinished)
   factory.py resolve-done <job>         after the resolver: check the merge commit, markers and checks, push; → gate,
                                         back to where an update started, or needs-human (the merge is undone)
-  factory.py update <job>               a recommended/needs-human job's PR: merge the base into its branch (resolver
-                                        on a conflict), check, push, re-publish; the PR stays where it was
+  factory.py update <job> [--pr N]      a recommended/needs-human job's PR: merge the base into its branch (resolver
+                                        on a conflict), check, push, re-publish; the PR stays where it was. With no
+                                        job in this checkout (it ran on a runner) it adopts the job from its PR first
+  factory.py adopt <job> [--pr N]       rebuild a job that ran elsewhere from its open factory PR (branch, base,
+                                        feature file, issue key, the waiting stage from its status comment); the PR
+                                        is --pr, else FACTORY_UPDATE_PR, else the one open PR on factory/NNN-*
   factory.py critique-done <job>        after the spec critic (complex tier): critique.md → spec (one revision round
                                         with it) or build
   factory.py qa-done <job>              after the QA agent: round-N/qa.md → review, build or needs-human
@@ -504,8 +508,14 @@ def publish_status(data, crashed=False):
         qa_text = qa.read_text() if qa else None
         total = len(feature_subtasks(read("feature.md")))
         fsubs = {"done": subtasks_done(qa_text, total), "total": total} if total and qa_text else None
-        payload = status_payload(data, cfg["max_rounds"], subtasks(read("spec.md"), read("build.md"), qa_text),
-                                 now(), trace_url(os.environ), fsubs)
+        subs = subtasks(read("spec.md"), read("build.md"), qa_text)
+        adopted = data.get("adopted") or {}
+        if adopted and not read("spec.md"):
+            # Adopted from its PR (no spec or QA here): keep what the job last published.
+            subs = adopted.get("subtasks") or subs
+            if fsubs is None and adopted.get("subtasks_done") is not None:
+                fsubs = {"done": adopted["subtasks_done"], "total": adopted.get("subtasks_total")}
+        payload = status_payload(data, cfg["max_rounds"], subs, now(), trace_url(os.environ), fsubs)
         desc = status_description(payload, crashed, data["stage"])
         state = {"state": commit_state(data, crashed), "context": STATUS_CONTEXT, "description": desc,
                  "target_url": payload["trace_url"] or data.get("pr_url")}
@@ -1289,6 +1299,8 @@ def prompt_text(job, role):
         line += " Mode: non-interactive."
     if role == "resolver" and data.get("resolving"):
         line += f" Resolve: {data['resolving']['mode']}."
+    if data.get("adopted"):
+        line += f" Adopted: from PR #{data['adopted']['pr']} (no spec.md or build.md here; read adopted.md)."
     if data.get("issue_key") and role in ("builder", "resolver", "insights"):
         line += f" Issue: {data['issue_key']}."
     if role == "insights":
@@ -2377,6 +2389,8 @@ def resolve_context(data, head, base, files):
              f"- Merging origin/{data['base']} ({base[:9]}) into {data['branch']} ({head[:9]}); the merge is "
              f"started and waits for its commit.",
              f"- Conflicted: {', '.join(f['path'] for f in files)}.",
+             *([f"- Adopted from PR #{data['adopted']['pr']}: the job ran in another checkout, so there is no spec.md "
+                f"or build.md; adopted.md has the PR's description and its last status."] if data.get("adopted") else []),
              f"- Mode: {data['resolving']['mode']}"
              + (f" (the job was {data['resolving']['return_to']}; its PR is waiting for the owner)"
                 if data["resolving"].get("return_to") else " (the gate found the conflict)") + ".",
@@ -2591,6 +2605,18 @@ def cmd_resolve_done(job):
     if mode == "update" and not beyond:
         # Only the conflict hunks changed and the checks pass: the approver's verdict stands.
         move(data, back, f"updated with origin/{data['base']}: {note}")
+    elif mode == "update" and data.get("adopted"):
+        # An adopted job has no spec here for QA and the reviewers: the owner reviews what changed beyond the hunks.
+        if (d / "decision.md").exists():
+            (d / "decision-before-update.md").write_text((d / "decision.md").read_text())
+        (d / "decision.md").write_text(
+            f"ESCALATE\n\n## Summary\n- origin/{data['base']} was merged into {data['branch']} and the conflicts in "
+            f"{', '.join(res['files'])} resolved; the checks pass and the merge is pushed.\n- The resolution changed "
+            f"more than the conflict hunks: {', '.join(beyond)}.\n- This job was adopted from PR #{data['pr']} (it "
+            f"ran in another checkout), so its spec isn't here and QA and the reviewers can't run again.\n\n"
+            f"## For you\nReview the merge commit {merge[:9]} (`git show --remerge-diff {merge[:9]}`) and the files "
+            f"above, then merge the PR, or send feedback where the job ran.\n")
+        move(data, "needs-human", f"updated with origin/{data['base']}: {note}; adopted, so the owner reviews it")
     else:
         if mode == "update":
             data["round_start"] = data["round"]  # the owner asked for it: a fresh round budget, like feedback
@@ -2600,9 +2626,211 @@ def cmd_resolve_done(job):
           + (f" (beyond the hunks: {', '.join(beyond)})" if beyond else ""))
 
 
-def cmd_update(job):
-    job = resolve(job)
+# ---------------------------------------------------------------- adopting a job from its PR
+
+# A factory branch: factory/NNN-slug, or factory/NNN-KEY-slug with a Jira key.
+FACTORY_BRANCH = re.compile(r"^factory/(\d{3})-(.+)$")
+JOB_ID = re.compile(r"^\d{3}-[a-z0-9][a-z0-9-]*$")
+STATUS_JSON = re.compile(r"```json\s*\n(.*?)\n```", re.S)
+RUNNING = {"intake", "spec", "build", "gate", "resolve", "qa", "review", "approver"}
+
+
+def branch_job(branch):
+    """(job id, issue key or None) from a factory branch name, or None when it isn't one."""
+    m = FACTORY_BRANCH.match(branch or "")
+    if not m:
+        return None
+    num, rest = m.groups()
+    k = re.match(r"([A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8})-(.+)$", rest)
+    key, slug = (k.group(1), k.group(2)) if k else (None, rest)
+    job = f"{num}-{slug}"
+    return (job, key) if JOB_ID.match(job) else None
+
+
+def status_from_comments(comments):
+    """The factory-status/v1 JSON of the PR's status comment, or None (no comment, or not that schema)."""
+    for c in comments:
+        body = (c.get("body") or "").lstrip()
+        if not body.startswith(STATUS_MARKER):
+            continue
+        m = STATUS_JSON.search(body)
+        try:
+            payload = json.loads(m.group(1)) if m else None
+        except json.JSONDecodeError:
+            payload = None
+        return payload if isinstance(payload, dict) and payload.get("schema") == STATUS_SCHEMA else None
+    return None
+
+
+def adopted_stage(status, draft):
+    """The waiting stage an adopted job is in, from its last published status; refuses a job that isn't waiting."""
+    if status is None:
+        # A PR from before the factory published its status: `finish` marks a PR ready for review.
+        return ("needs-human" if draft else "recommended"), "no status comment"
+    stage, outcome = status.get("stage"), status.get("outcome")
+    if stage == "done" and outcome == "recommend":
+        return "recommended", "published done (recommend)"
+    if outcome == "escalate" or stage == "needs-human":
+        return "needs-human", f"published {stage} (escalate)"
+    if stage == "rejected" or outcome == "rejected":
+        raise Refused("its status comment says the job was rejected")
+    if stage in RUNNING:
+        raise Refused(f"its status comment says the job is at {stage} (updated {status.get('updated') or '?'}): "
+                      "it is still running where it started, or stopped there; update is for a PR waiting for the "
+                      "owner (recommended or needs-human)")
+    raise Refused(f"its status comment has stage {stage!r}, outcome {outcome!r}: not a job waiting for the owner")
+
+
+def pr_for_job(num):
+    """The number of the one open PR on a factory/NNN-* branch."""
+    out = sh("gh", "pr", "list", "--state", "open", "--limit", "200", "--json", "number,headRefName", cwd=REPO)
+    hits = [p["number"] for p in json.loads(out or "[]") if (p.get("headRefName") or "").startswith(f"factory/{num}-")]
+    if not hits:
+        raise Refused(f"no open pull request on a factory/{num}-* branch")
+    if len(hits) > 1:
+        raise Refused(f"{len(hits)} open pull requests on factory/{num}-* branches ({', '.join(map(str, hits))}): "
+                      "name one with --pr")
+    return hits[0]
+
+
+def feature_file(job, status, files, base):
+    """The job's feature file: the status comment's, else the docs/features/NNN-*.md the PR changes, else the one on
+    the base."""
+    num = job[:3]
+    ok = lambda p: bool(re.fullmatch(rf"docs/features/{num}-[^/]+\.md", p or ""))
+    if ok((status or {}).get("feature_file")):
+        return status["feature_file"]
+    changed = [p for p in files if ok(p)]
+    if f"docs/features/{job}.md" in changed:
+        return f"docs/features/{job}.md"
+    if len(changed) == 1:
+        return changed[0]
+    on_base = sh("git", "ls-tree", "--name-only", f"origin/{base}", f"docs/features/{job}.md", cwd=REPO, check=False)
+    if on_base:
+        return on_base
+    raise Refused(f"can't tell the feature file of {job}: the status comment names none, the PR changes "
+                  f"{len(changed)} docs/features/{num}-*.md files and docs/features/{job}.md is not on origin/{base}")
+
+
+def adopt(job, pr=None):
+    """Rebuild a minimal job in .factory/jobs/<job>/ from its open factory PR, for a checkout that never ran it (a
+    runner, another machine): the branch, the base, the feature file, the issue key and the waiting stage from the
+    PR and its factory-status/v1 comment. Returns the job id. It never changes the PR."""
+    cfg = load_config()
+    want = job.zfill(3) if job.isdigit() else job
+    if not (want.isdigit() or JOB_ID.match(want)):
+        raise Refused(f"{job} is not a job id (NNN-slug) or number")
+    num = want[:3]
+    if pr is None:
+        pr = pr_for_job(num)
+    pr = int(pr)
+    view = json.loads(sh("gh", "pr", "view", str(pr), "--json",
+                         "number,url,state,isDraft,headRefName,baseRefName,isCrossRepository,title,body,files",
+                         cwd=REPO))
+    head = view.get("headRefName") or ""
+    if view.get("state") != "OPEN":
+        raise Refused(f"PR #{pr} is {str(view.get('state')).lower()}, not open")
+    if view.get("isCrossRepository"):
+        raise Refused(f"PR #{pr} comes from a fork: the factory works only its own branches")
+    named = branch_job(head)
+    if not named:
+        raise Refused(f"PR #{pr} is not a factory pull request: its branch {head!r} is not factory/NNN-slug")
+    branch_id, branch_key = named
+    if branch_id[:3] != num:
+        raise Refused(f"PR #{pr} is on {head}, not a branch of job {num}")
+    repo = gh_repo()
+    out = gh_api("--paginate", f"repos/{repo}/issues/{pr}/comments", "--jq", ".[] | {id, body} | @json")
+    status = status_from_comments(json.loads(line) for line in out.splitlines() if line.strip())
+    job_id = status.get("job") if status and JOB_ID.match(str(status.get("job") or "")) else branch_id
+    if job_id[:3] != num or (not want.isdigit() and job_id != want):
+        raise Refused(f"PR #{pr} is job {job_id}, not {want}")
+    if status and status.get("branch") and status["branch"] != head:
+        raise Refused(f"PR #{pr}'s status comment names branch {status['branch']}, but the PR is on {head}")
+    d = jobs_dir() / job_id
+    if (d / "job.json").exists():
+        raise Refused(f"{job_id} already has a job in this checkout: `factory.py update {job_id}`")
+    stage, why = adopted_stage(status, view.get("isDraft"))
+    base = view.get("baseRefName") or cfg["base_branch"]
+    if sh("git", "symbolic-ref", "-q", "--short", "HEAD", cwd=REPO, check=False) == head:
+        raise Refused(f"the main checkout is on {head}: check out {base} there; the factory works the job's branch in "
+                      "its own worktree")
+    sh("git", "fetch", "-q", "origin", base, cwd=REPO)
+    sh("git", "fetch", "-q", "origin", f"+refs/heads/{head}:refs/remotes/origin/{head}", cwd=REPO)
+    path = feature_file(job_id, status, [f.get("path") for f in view.get("files") or []], base)
+    text = (sh("git", "show", f"origin/{head}:{path}", cwd=REPO, check=False)
+            or sh("git", "show", f"origin/{base}:{path}", cwd=REPO, check=False))
+    if not text:
+        raise Refused(f"{path} is neither on {head} nor on origin/{base}")
+    meta = frontmatter(text + "\n")
+    key = issue_key((status or {}).get("issue_key")) or branch_key
+    agent, agent_source = resolve_agent(meta, project_text(cfg))
+    pr_title_text = view.get("title") or ""
+    if key:
+        pr_title_text = re.sub(rf"^{re.escape(key)}:?\s+", "", pr_title_text)
+    title = meta.get("title") or pr_title_text or job_id
+    max_rounds = int((status or {}).get("max_rounds") or cfg["max_rounds"])
+    rnd = int((status or {}).get("round") or 0)
+    if not sh("git", "rev-parse", "--verify", "--quiet", f"refs/heads/{head}", cwd=REPO, check=False):
+        sh("git", "branch", "--no-track", head, f"origin/{head}", cwd=REPO)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "feature.md").write_text(text + "\n")
+    at = now()
+    (d / "adopted.md").write_text(
+        f"ADOPTED: PR #{pr}\n\n## Summary\n- This job ran in another checkout (a runner or another machine); "
+        f"factory.py rebuilt it here on {at} from its open PR, {view.get('url')}.\n- Branch {head}, base {base}, "
+        f"feature {path}, stage {stage} ({why}).\n- Its spec.md, build.md, QA and reviews are not here: read the "
+        f"PR's description below and its diff (`git diff origin/{base}...{head}`) for what the branch is for.\n\n"
+        f"## The PR's description\n{(view.get('body') or '(empty)').strip()}\n\n"
+        f"## Last published status\n```json\n{json.dumps(status, indent=2) if status else 'null'}\n```\n")
+    data = {
+        "id": job_id, "title": title, "feature_path": path, "base": base, "branch": head,
+        "worktree": str(worktree_root() / job_id), "issue_key": key, "issue_url": None, "issue_subtasks": [],
+        "agent": agent, "agent_source": agent_source,
+        "tier_hint": tier_hint(meta), "tier": (status or {}).get("tier"), "tier_source": None, "tier_reason": None,
+        "references": [], "images": [], "port": 5100 + 10 * (int(num) % 100), "stage": stage, "round": rnd,
+        "round_start": max(0, max_rounds - cfg["max_rounds"]), "risk": None, "surfaces": [], "models": cfg["models"],
+        "reviewers": {}, "reviews": {}, "pr": pr, "pr_url": view.get("url"), "created": at,
+        "adopted": {"at": at, "pr": pr, "from_status": bool(status), "why": why,
+                    "subtasks": (status or {}).get("subtasks"),
+                    "subtasks_done": (status or {}).get("subtasks_done"),
+                    "subtasks_total": (status or {}).get("subtasks_total")},
+        "history": [{"at": at, "stage": stage, "note": f"adopted from PR #{pr} ({why})"}],
+    }
+    write_job(data)
+    print(f"{job_id}: adopted from PR #{pr} ({head}, {stage}; {why})", file=sys.stderr)
+    return job_id
+
+
+def update_opts(opts):
+    """--pr N from the command line, else FACTORY_UPDATE_PR."""
+    rest, pr = list(opts), None
+    while rest:
+        flag = rest.pop(0)
+        if flag != "--pr" or not rest or not rest[0].isdigit():
+            raise Refused(f"takes <job> [--pr N], not {flag}")
+        pr = int(rest.pop(0))
+    env = (os.environ.get("FACTORY_UPDATE_PR") or "").strip()
+    if pr is None and env:
+        if not env.isdigit():
+            raise Refused(f"FACTORY_UPDATE_PR {env!r} is not a PR number")
+        pr = int(env)
+    return pr
+
+
+def cmd_adopt(job, *opts):
+    print(adopt(job, update_opts(opts)))
+
+
+def cmd_update(job, *opts):
+    pr = update_opts(opts)
+    try:
+        job = resolve(job)
+    except Refused:
+        # No job here: it ran in another checkout (a runner). Rebuild it from its PR, then update it as usual.
+        job = adopt(job, pr)
     data, cfg = read_job(job), load_config()
+    if pr is not None and data.get("pr") and data["pr"] != pr:
+        raise Refused(f"{job}'s PR is #{data['pr']}, not #{pr}")
     if data["stage"] not in ("recommended", "needs-human"):
         raise Refused(f"{job} is in {data['stage']}; update is for a PR waiting for the owner "
                       "(recommended or needs-human)")
@@ -2907,8 +3135,13 @@ COPILOT_TOOLS = {"Read": "read", "Grep": "search", "Glob": "search", "Bash": "ex
 # --deny-tool patterns; a deny wins over --allow-all-tools. What a pattern can't express (`git -C x push`, curl to the
 # merge API) is held by the tool-independent layers: the push block and the gh shim of every step (below), and on
 # the runners the pre-push hook and merge-guard.py.
-COPILOT_DENY = ("shell(gh pr merge)", "shell(gh repo)", "shell(gh secret)", "shell(gh variable)",
-                "shell(gh workflow)", "shell(gh release)", "shell(git push)", "shell(git config)", "shell(git -c)")
+# Copilot CLI matches a git or gh shell rule on the first subcommand only (`copilot help permissions`, 1.0.112), so
+# `shell(gh pr merge)` or `shell(git -c)` would never match: each rule names a whole first subcommand. No step needs
+# gh (reference/where-you-work.md: the factory pushes and opens the PR), so all of `gh pr` and `gh api` is denied. The
+# gh shim, the push block and the log's merge scan stay the real enforcement (step_env, no_push_env, log_merge_calls).
+COPILOT_DENY = ("shell(gh pr)", "shell(gh api)", "shell(gh repo)", "shell(gh secret)", "shell(gh variable)",
+                "shell(gh workflow)", "shell(gh release)", "shell(git push)", "shell(git config)",
+                "github-mcp-server(merge_pull_request)")
 # Environment variables the agent's shell and MCP servers never see (--secret-env-vars).
 COPILOT_SECRETS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
 STEP_TIMEOUT_MINUTES = 60  # a step without a recovery timeout (intake, spec, reviewers, approver) still ends
@@ -3543,7 +3776,7 @@ def main(argv):
         "prompt": (cmd_prompt, 2), "check": (cmd_check, 1), "publish": (cmd_publish, 1),
         "qa-done": (cmd_qa_done, 1), "started": (cmd_started, 2), "retry": (cmd_retry, 2), "wait": (cmd_wait, 1),
         "watch": (cmd_watch, 1), "timeout": (cmd_timeout, 2), "recover": (cmd_recover, 1),
-        "resolve-done": (cmd_resolve_done, 1), "update": (cmd_update, 1),
+        "resolve-done": (cmd_resolve_done, 1), "update": (cmd_update, 1), "adopt": (cmd_adopt, 1),
         "insights-done": (cmd_insights_done, 1), "insights-skip": (cmd_insights_skip, 1),
         "memory-check": (cmd_memory_check, None), "checklist": (cmd_checklist, 1),
         "merge": (cmd_merge, None), "agent-for": (cmd_agent_for, 1), "copilot-check": (cmd_copilot_check, 0),
@@ -3557,6 +3790,8 @@ def main(argv):
     args = argv[1:]
     if argv[0] == "create" and len(args) in (3, 5):  # create <feature> [--issue-key KEY] [--issue-url URL]
         n = len(args)
+    if argv[0] in ("update", "adopt") and len(args) == 3:  # <job> --pr N
+        n = 3
     if argv[0] == "run-step" and len(args) < 2:
         print("usage: factory.py run-step <job> <step> [--tool copilot] [<step line>]", file=sys.stderr)
         return 2

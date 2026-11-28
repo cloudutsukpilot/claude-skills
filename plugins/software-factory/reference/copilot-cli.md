@@ -88,8 +88,13 @@ factory refuses to start a copilot step until it is off, and stops a job whose s
 
 - The JSONL event names of `--output-format json`. The factory's merge check reads every `command` string and every
   tool name in the log, whatever the event's shape.
-- Whether `shell(gh pr merge)` (a second-level subcommand) matches as a deny pattern: the docs show `shell(git push)`
-  and say a first-level subcommand can be named for `git` and `gh`. The pattern is passed, and the gh shim, the push
-  block and the merge check hold the rule whether or not it matches.
+- Deny patterns deeper than the first subcommand (so none is passed). `copilot help permissions` (1.0.112, checked against the real CLI 2026-11-29) says a `git` or
+  `gh` shell rule matches on the **first subcommand only**: `shell(git push)` matches, `shell(gh pr merge)` and
+  `shell(git -c)` never do. So the factory names whole first subcommands: `shell(gh pr)`, `shell(gh api)`,
+  `shell(gh repo)`, `shell(gh secret)`, `shell(gh variable)`, `shell(gh workflow)`, `shell(gh release)`,
+  `shell(git push)`, `shell(git config)`, and `github-mcp-server(merge_pull_request)` with `--disable-builtin-mcps`.
+  No step needs `gh` (the factory pushes and opens the PR), so denying all of `gh pr` and `gh api` costs nothing. A
+  form the rules may not catch (`git -c … push`, `env gh …`, a script) is held by the gh shim, the push block and
+  the merge scan of the step's log, which are the real enforcement.
 - An exit code for a missing login: a run without a token is caught before Copilot starts (`factory.py copilot-check`).
 - Whether a custom agent can start its own subagents. The factory never asks it to: one step is one `copilot -p`.
