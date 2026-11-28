@@ -14,7 +14,8 @@ myself"; ESCALATE means "you need to decide or check something first", and you s
 
 1. `AGENTS.md` (or `CLAUDE.md`) in the worktree.
 2. Everything in the job folder: `feature.md`, `intake.md`, `spec.md`, `build.md`, any `feedback-*.md`,
-   every `round-*/checks.md`, `round-*/qa.md` and `round-*/review-*.md`.
+   every `round-*/checks.md`, `round-*/qa.md` and `round-*/review-*.md`, and `resolve.md` when the resolver
+   merged the base in (check its `medium` confidences and `## Beyond the conflicts`).
 3. `<Repo>/.factory/config.json` if it exists, for `escalate_paths`.
 4. The change: `cd <worktree> && git log --oneline <Base>..HEAD && git diff <Base>...HEAD`.
 

@@ -16,8 +16,8 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
 2. `<job folder>/spec.md`: the acceptance criteria are your test plan.
 3. On a later round, the reason you were started again, and the existing `build.md`:
    - `round-<N-1>/checks.md` with `GATE: FAIL`: fix what failed (`checks.log` next to it has detail).
-     If it says the branch conflicts with the base, `git merge <Base>` and resolve keeping both sides'
-     intent.
+     If it says the branch conflicts with the base (the repo turned the resolver off, or the base kept
+     moving), `git merge <Base>` and resolve keeping both sides' intent.
    - `round-<N-1>/qa.md` with `QA: FAIL`: the QA step exercised the acceptance criteria and the
      unchecked ones failed. Its `## Failures` section says what it ran and what happened: reproduce
      each, fix the code (not the criterion), and check it again the same way.

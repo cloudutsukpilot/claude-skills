@@ -32,6 +32,8 @@ branch can't change the checks it is judged by.
 - It may use `FACTORY_CHANGED` (a file listing the paths the branch changed, one per line) to check only
   what changed, for example only the Terragrunt stacks a branch touches.
 - Exit 0 only when every check passes.
+- It also runs after the resolver merged the base into a branch, so it should catch what a bad merge breaks
+  (the tests, a build), not only lint.
 
 ## config.json
 
@@ -42,7 +44,7 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `base_branch` | `main` | Branch jobs start from and PRs target. |
 | `concurrency` | `2` | Jobs `/factory run` works on at once. |
 | `max_rounds` | `3` | Build rounds (gate + QA + review) before the job goes to you. A failed gate, failed QA or review changes each use one. |
-| `models` | intake, spec, builder, approver: `opus`; qa: `sonnet` | Model per fixed role. |
+| `models` | intake, spec, builder, resolver, approver: `opus`; qa: `sonnet` | Model per fixed role. |
 | `routing` | low: code `sonnet`; medium: code `sonnet`; high: code `opus` | Code reviewer's model by intake's risk rating. |
 | `surface_reviewers` | ui: `sonnet`, security: `opus`, infra: `opus`, docs: `sonnet` | Reviewer that joins when intake flags that surface. |
 | `always_reviewers` | `[]` | Surfaces reviewed on every job, e.g. `["docs"]` in a repo whose rules ask for doc updates with every change. |
@@ -52,10 +54,13 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `qa.enabled` | `true` | Run the QA step after a passing gate: each acceptance criterion exercised, `round-N/qa.md`. `false` goes from the gate straight to the reviewers. |
 | `qa.ui` | `auto` | How QA checks criteria on a page: `playwright` (drive it, save screenshots), `none` (read the rendered HTML), or `auto` (Playwright when the repo has it in `package.json` or its Python dependencies). |
 | `qa.commands` | `[]` | Commands QA uses to run the app or CLI, e.g. `["npm run dev -- --port $PORT"]`, when AGENTS.md doesn't say. QA starts them on its own port and stops them. |
+| `resolve.enabled` | `true` | When the gate finds the branch conflicts with its base, merge the base in and hand the conflicts to the resolver agent (plugin README, "Conflicts: the resolver"); `/factory update` uses it too. `false` sends a conflict to the builder as a gate failure. |
+| `resolve.retries` | `2` | More tries the resolver gets when the checks fail on its resolution, before the merge is undone and the job goes to `needs-human`. |
 | `recovery.retries` | `3` | Retries of a failed agent step (rate limit, API or connection error, no output file) before the job goes to `needs-human`. |
 | `recovery.backoff_minutes` | `[1, 5, 15]` | Wait before retry 1, 2, 3, …; the last value repeats. |
 | `recovery.build_timeout_minutes` | `60` | A builder still running after this is stopped and started once more with its last state; a second timeout goes to `needs-human`. |
 | `recovery.qa_timeout_minutes` | `30` | The same for the QA step. |
+| `recovery.resolve_timeout_minutes` | `30` | The same for the resolver. |
 
 ## lenses/<reviewer>.md
 

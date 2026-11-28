@@ -21,6 +21,9 @@ first. Your prompt names the lens after the paths line (`Lens: security`). You w
 5. The change: `cd <worktree> && git log --oneline <Base>..HEAD && git diff <Base>...HEAD`. Read
    changed files in full where the diff isn't enough.
 6. From round 2 on, your own `round-<N-1>/review-<lens>.md`: check each finding was fixed.
+7. `<job folder>/resolve.md` when it exists: the resolver merged the base into the branch and resolved
+   conflicts. `git diff <Base>...HEAD` still shows only the branch's change; check that the resolved files
+   keep what the base changed there (`git show --remerge-diff <merge commit>`).
 
 You may run read-only commands that help you judge (a single test, a `terraform validate`, a render),
 but nothing that writes outside your one file.
