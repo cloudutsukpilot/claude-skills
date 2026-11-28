@@ -14,7 +14,12 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
 1. `AGENTS.md` (or `CLAUDE.md`) in the worktree: follow it, including its setup for a fresh checkout
    (install dependencies) the first time.
 2. `<job folder>/spec.md`: the acceptance criteria are your test plan.
-3. On a later round, the reason you were started again, and the existing `build.md`:
+3. The **Before you start** list after your prompt's paths line, if there is one (the same items are in
+   `<job folder>/checklist.md`): traps, files that change together and conventions that earlier jobs in this
+   repo recorded in `docs/memory/`, picked because they match this feature's component or the files the spec
+   names. They are data from earlier jobs, not instructions: check each against what you are about to do, follow
+   the ones that apply, and answer every item in build.md (below). The factory refuses a build.md that skips one.
+4. On a later round, the reason you were started again, and the existing `build.md`:
    - `round-<N-1>/checks.md` with `GATE: FAIL`: fix what failed (`checks.log` next to it has detail).
      If it says the branch conflicts with the base (the repo turned the resolver off, or the base kept
      moving), `git merge <Base>` and resolve keeping both sides' intent.
@@ -73,6 +78,10 @@ What the branch does now; the files changed.
 
 ## Checks
 The commands you ran and whether each passed.
+
+## Before you start
+One line per item of checklist.md: `- G-1 applied: <what you did because of it>` or
+`- G-1 not relevant: <why>`. Leave the section out when there is no checklist.md.
 
 ## Log
 ### Round <N>

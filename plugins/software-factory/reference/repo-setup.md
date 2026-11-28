@@ -10,6 +10,8 @@ A repo needs three things, all committed on its base branch:
   lenses/           optional: extra checklist per reviewer, e.g. lenses/infra.md
 docs/features/      the queue (format in feature-format.md)
 docs/plans/         the repo's plans, one file each; README.md from templates/plans-README.md
+docs/memory/        the repo's memory (gotchas, co-changes, patterns), from templates/memory/; filled by each
+                    job's insights step (format in memory-format.md)
 AGENTS.md           (or CLAUDE.md) how to set up a fresh checkout, run the app, run the tests
 ```
 
@@ -44,7 +46,7 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `base_branch` | `main` | Branch jobs start from and PRs target. |
 | `concurrency` | `2` | Jobs `/factory run` works on at once. |
 | `max_rounds` | `3` | Build rounds (gate + QA + review) before the job goes to you. A failed gate, failed QA or review changes each use one. |
-| `models` | intake, spec, builder, resolver, approver: `opus`; qa: `sonnet` | Model per fixed role. |
+| `models` | intake, spec, builder, resolver, approver: `opus`; qa, insights: `sonnet` | Model per fixed role. |
 | `routing` | low: code `sonnet`; medium: code `sonnet`; high: code `opus` | Code reviewer's model by intake's risk rating. |
 | `surface_reviewers` | ui: `sonnet`, security: `opus`, infra: `opus`, docs: `sonnet` | Reviewer that joins when intake flags that surface. |
 | `always_reviewers` | `[]` | Surfaces reviewed on every job, e.g. `["docs"]` in a repo whose rules ask for doc updates with every change. |
@@ -56,6 +58,9 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `qa.commands` | `[]` | Commands QA uses to run the app or CLI, e.g. `["npm run dev -- --port $PORT"]`, when AGENTS.md doesn't say. QA starts them on its own port and stops them. |
 | `resolve.enabled` | `true` | When the gate finds the branch conflicts with its base, merge the base in and hand the conflicts to the resolver agent (plugin README, "Conflicts: the resolver"); `/factory update` uses it too. `false` sends a conflict to the builder as a gate failure. |
 | `resolve.retries` | `2` | More tries the resolver gets when the checks fail on its resolution, before the merge is undone and the job goes to `needs-human`. |
+| `memory.enabled` | `true` | After the reviews pass, the insights step records the job's lessons in `docs/memory/` (one commit on its branch), and intake and the builder get a "Before you start" checklist from it (memory-format.md). `false` turns both off. |
+| `memory.budget_lines` | `120` | Lines each memory file may have; over it, the least used and oldest entries are dropped. |
+| `memory.checklist_max` | `8` | Most entries a "Before you start" checklist lists. |
 | `recovery.retries` | `3` | Retries of a failed agent step (rate limit, API or connection error, no output file) before the job goes to `needs-human`. |
 | `recovery.backoff_minutes` | `[1, 5, 15]` | Wait before retry 1, 2, 3, …; the last value repeats. |
 | `recovery.build_timeout_minutes` | `60` | A builder still running after this is stopped and started once more with its last state; a second timeout goes to `needs-human`. |

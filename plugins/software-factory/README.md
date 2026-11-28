@@ -7,6 +7,7 @@ or send feedback for another round.
 
 ```
 docs/features/NNN-slug.md (status: ready)
+  ┆ docs/memory/ lessons that match it → "Before you start" checklist for intake and the builder
   → intake      worth building? at what scope? risk + surfaces      (or asks you, or rejects)
   → spec-writer spec.md with checkable acceptance criteria
   → builder     commits in its own worktree, build.md               ◄──────────┐
@@ -15,6 +16,7 @@ docs/features/NNN-slug.md (status: ready)
       └ conflict → resolver   base merged into the branch, conflicts resolved, checks, pushed → gate again
   → qa          runs each acceptance criterion (tests, app, Playwright) ─FAIL┤
   → reviewers   code + the lenses intake flagged, in parallel ───────CHANGES───┘
+  → insights    what this job learned → docs/memory/, one commit on the branch
   → approver    RECOMMEND or ESCALATE, posted on the PR, PR marked ready
   → you         merge, or /factory feedback
 ```
@@ -48,6 +50,7 @@ In the repo, run `/factory init`. It writes:
 .factory/lenses/*.md    optional repo-specific checklists for reviewers
 docs/features/README.md
 docs/plans/README.md    plans live here in every repo (an older docs/plan.md stays, linked from it)
+docs/memory/*.md        the repo's memory: gotchas, co-changes, patterns (filled by the insights step)
 ```
 
 and opens a PR with them. See [reference/repo-setup.md](reference/repo-setup.md).
@@ -91,7 +94,8 @@ also publishes the job's status on that PR, so a board (portfolio-map, a phone) 
 ```
 
 `stage` is one of `intake`, `spec`, `build`, `gate`, `resolve`, `qa`, `review`, `approver`, `needs-info`,
-`needs-human`, `done`, `rejected` (`approve` is published as `approver`, `recommended` as `done`). `resolve`
+`needs-human`, `done`, `rejected` (`approve` is published as `approver`, `recommended` as `done`, and the
+insights step as `review`, with the description `review · insights`, since 0.9.0). `resolve`
 (since 0.8.0) means the conflict resolver is working on the branch; a reader that doesn't know a stage should show
 it as `gate`.
 `round` is the round being built or judged, and `max_rounds` the round the job goes to you at (it grows
@@ -157,6 +161,30 @@ otherwise it goes through the gate, QA, reviewers and approver again with a fres
 stays open for you to merge. `"resolve": {"enabled": false}` sends conflicts to the builder as a gate failure, as
 before 0.8.0.
 
+### Memory and the "Before you start" checklist
+
+Each repo keeps what its jobs learned in `docs/memory/`: `gotchas.md` (traps, with the files or component and how to
+avoid them), `co-changes.md` (files that change together) and `patterns.md` (conventions that worked), plus a
+`README.md`. Each entry is short, dated, names the job and PR it came from, and is tagged with component ids from
+`docs/project.yaml` and paths. It is plain Markdown on the base branch, changed only by a job's own PR: reviewable,
+no service to run, and a terminal or a cloud session on the repo reads it as it is. The format, the budget and
+the matching are in [reference/memory-format.md](reference/memory-format.md).
+
+- **Insights.** After a review round with every verdict PASS, the job goes to `insights`: the `insights` agent
+  (`agents/insights.md`, `models.insights`, Sonnet) reads the job's history (intake, spec, build log, failed gates
+  and QA, review rounds, `resolve.md`) and its diff, and commits only the lessons a later job would need to
+  `docs/memory/` as one commit on the branch, or nothing (`INSIGHTS: NONE`). `factory.py insights-done` checks the
+  commit (only `docs/memory/`, the format, each new entry's source), counts `used`, keeps each file within
+  `memory.budget_lines` (the least used and oldest entries go first), runs the checks and pushes; then the
+  approver. Memory never stops a job: a failing step or failing checks drop the commit and the job goes on.
+- **Prediction.** `factory.py prompt <job> intake|builder` adds a **Before you start** block: the entries whose
+  component, paths or keywords match the feature and the files its spec names (plain matching, no embeddings),
+  also written to the job's `checklist.md`. The builder answers each item in `build.md` (`- G-1 applied: …` /
+  `- G-1 not relevant: …`), and `advance … gate` refuses a `build.md` that skips one. `factory.py checklist
+  <job or feature file>` prints the list; `factory.py memory-check` validates a `docs/memory/` folder.
+
+`"memory": {"enabled": false}` in `.factory/config.json` turns both off.
+
 ### Recovery
 
 - **A failed agent step** (a rate limit, an API or connection error, an agent that ends without its file) is
@@ -185,17 +213,18 @@ intake's questions come while you can still answer them in the feature file. The
 | Piece | Path | Job |
 |---|---|---|
 | Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script |
-| Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder and the resolver also commit) |
+| Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `insights.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder, the resolver and insights also commit) |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
-| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; publishes each job's status on its PR |
-| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `recovery` |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`): `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Memory format | `reference/memory-format.md`, `templates/memory/*.md` | `docs/memory/` files and entries, the budget, the checklist matching, the insights step |
+| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
+| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `memory`, `recovery` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_memory.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo): `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
 - Job state: `<repo>/.factory/jobs/<job>/` (`job.json`, `feature.md`, `intake.md`, `spec.md`,
   `build.md`, `round-N/checks.md`, `round-N/qa.md` and its screenshots, `round-N/review-<lens>.md`, any
-  `round-N/timeout-<step>-k.md`, `decision.md`; after a conflict `resolve-context.md`, `resolve.md` (older ones
+  `round-N/timeout-<step>-k.md`, `checklist.md`, `insights.md` (and `insights-checks.md` when its commit was dropped), `decision.md`; after a conflict `resolve-context.md`, `resolve.md` (older ones
   `resolve-k.md`), any `resolve-checks-k.md`, and `decision-before-update.md` when an update failed).
 - Worktrees: `~/.cache/software-factory/worktrees/<repo>-<hash>/<job>/`, on branch `factory/<job>`.
 - On GitHub, once the PR exists: the `factory` commit status and the status comment (above), which
@@ -257,5 +286,5 @@ log has any merge call, refused or not.
 
 Every job runs several agents on your Claude plan: intake, spec, builder and approver on Opus by
 default, QA and the code reviewer on Sonnet (Opus for high risk), plus one reviewer per flagged lens, and the
-resolver (Opus) only when a branch conflicts with its base. Start
+resolver (Opus) only when a branch conflicts with its base, and one insights run (Sonnet) per job that passes review. Start
 with `concurrency: 1`, read every PR, and lower the models in `.factory/config.json` for small repos.
