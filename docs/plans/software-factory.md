@@ -1,6 +1,6 @@
 # Plan: software-factory plugin
 
-**Status (2026-11-19):** Phase 1 done: 0.1.0 merged, tagged and installed at user scope on the Spark. Phase 2 done: the first factory PR (job-hunter-agent#62) merged and deployed 2026-11-19. Phase 3 (more repos) is next, when you queue features there.
+**Status (2026-11-29):** Phases 1, 2, 5 and 6 done (0.6.0 on main). Phase 7 (QA loop and recovery, 0.7.0) is in review. Phase 3 (more repos) is next, when you queue features there.
 
 ## Goal
 
@@ -50,8 +50,9 @@ What differs from it:
 | 2. Onboard the first repo (`.factory/` + `docs/features/`) and run one real feature | Done (2026-11-19): pilot job-hunter-agent | job-hunter-agent#60 (setup), #61 (feature 001), #62 (the factory's PR) | First job (stepper status change) ran 2026-11-19: intake ACCEPT (rescoped, medium, ui + docs), gate and all three reviews PASS in round 1, approver RECOMMEND; +395/−34 with ADR 0029 and tests (364 passed). Two orchestrator misreads on the way, fixed in 0.1.1 (#8). #62 merged 2026-11-19 and the job synced (worktree and branch removed). Live 2026-11-19 on job-hunter v0.2.134, after job-hunter-agent#63 fixed a soupsieve CVE that blocked the image build (not from the factory) |
 | 3. Onboard the other platform repos (GitOps, services, portal, IaC) with their checks and lenses | Planned | — | After the pilot |
 | 4. Extras: dashboard page, cost per job, features that span repos | Planned | — | Only if the pilot shows a need |
-| 5. Job status on the PR (`factory` commit status + `factory-status/v1` comment), for portfolio-map's board (its plan `auto-claude-features.md`, phase 1) | In progress (2026-11-29) | software-factory 0.4.0 PR | Merge and tag `software-factory-v0.4.0`; then move the plugin ref the homelab runners load (homelab-gitops) so CI jobs publish. Tested live on a throwaway draft PR (closed, branch deleted) |
-| 6. Plan fields in the feature format: `phase:`, `subtasks:`, reserved `agent:` and `## Work log` (portfolio-map's plan `auto-claude-features.md`, phase 14) | In review (2026-11-29) | software-factory 0.6.0 PR (pairs with portfolio-map feature 016) | Merge and tag `software-factory-v0.6.0`; the runners can stay on their pinned version until a feature uses the fields with `/factory check` in CI |
+| 5. Job status on the PR (`factory` commit status + `factory-status/v1` comment), for portfolio-map's board (its plan `auto-claude-features.md`, phase 1) | Done (2026-11-29) | #32 (software-factory 0.4.0, tag `software-factory-v0.4.0`) | — (homelab runners pinned to it in homelab-gitops #530) |
+| 6. Plan fields in the feature format: `phase:`, `subtasks:`, reserved `agent:` and `## Work log` (portfolio-map's plan `auto-claude-features.md`, phase 14) | Done (2026-11-29) | #33 (software-factory 0.6.0, pairs with portfolio-map feature 016) | — |
+| 7. QA loop and recovery: a `qa` stage after the gate (agent `qa`, `round-N/qa.md`, failures back to the builder), retry with backoff for failed agent steps, a builder timeout (portfolio-map's plan `auto-claude-features.md`, phase 4) | In review (2026-11-29) | software-factory 0.7.0 PR | Merge and tag `software-factory-v0.7.0`; move the plugin ref the homelab runners load (homelab-gitops `profiles.yaml`) to it; then a seeded failing criterion on a pilot feature, caught by QA and fixed before review (the phase's done-when) |
 
 ### Waiting on the owner
 

@@ -6,6 +6,7 @@
     "intake": "opus",
     "spec-writer": "opus",
     "builder": "opus",
+    "qa": "sonnet",
     "approver": "opus"
   },
   "routing": {
@@ -22,5 +23,16 @@
   "always_reviewers": [],
   "protected_paths": [".factory/**", ".github/workflows/**"],
   "escalate_paths": [],
-  "publish_status": true
+  "publish_status": true,
+  "qa": {
+    "enabled": true,
+    "ui": "auto",
+    "commands": []
+  },
+  "recovery": {
+    "retries": 3,
+    "backoff_minutes": [1, 5, 15],
+    "build_timeout_minutes": 60,
+    "qa_timeout_minutes": 30
+  }
 }

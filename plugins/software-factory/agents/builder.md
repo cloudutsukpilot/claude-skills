@@ -1,6 +1,6 @@
 ---
 name: builder
-description: Software factory step 3. Implements a job's spec on its branch in the job's worktree, checks it against the acceptance criteria, commits, and writes build.md. Started again for every round after a failed gate, review changes or user feedback.
+description: Software factory step 3. Implements a job's spec on its branch in the job's worktree, checks it against the acceptance criteria, commits, and writes build.md. Started again for every round after a failed gate, failed QA, review changes or user feedback, and once more when it was stopped for running too long.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: opus
 ---
@@ -18,8 +18,14 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
    - `round-<N-1>/checks.md` with `GATE: FAIL`: fix what failed (`checks.log` next to it has detail).
      If it says the branch conflicts with the base, `git merge <Base>` and resolve keeping both sides'
      intent.
+   - `round-<N-1>/qa.md` with `QA: FAIL`: the QA step exercised the acceptance criteria and the
+     unchecked ones failed. Its `## Failures` section says what it ran and what happened: reproduce
+     each, fix the code (not the criterion), and check it again the same way.
    - `round-<N-1>/review-*.md` with `VERDICT: CHANGES`: address every finding. Notes in PASS reviews
      are optional.
+   - `round-<N>/timeout-builder-<k>.md`: you were stopped for taking too long in this round. It lists
+     your commits and the uncommitted changes still in the worktree: continue from there, don't start
+     over, and keep the round small enough to finish.
    - `feedback-<k>.md`, the newest: the user's feedback. It outranks the spec where they differ.
 
 ## Build

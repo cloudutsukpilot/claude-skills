@@ -32,7 +32,7 @@ Numbered: what must be true when the work is done.
 ## Acceptance criteria
 Numbered. Each is one observable behaviour plus how to check it: a command and its expected result,
 a page and what it shows, or a file and what it contains. Anyone with only the repo must be able to
-check each one.
+check each one: the QA step runs every criterion this way before review, and fails one it can't exercise.
 
 ## Docs
 The docs this change must update by the repo's rules (README, ADR, plan Progress row, changelog), or

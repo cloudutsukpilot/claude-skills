@@ -11,7 +11,8 @@ Usage:
   factory.py queue                      what /factory run should do: new features and unfinished jobs
   factory.py create <feature>           new job for a `ready` feature (number, slug or path); prints the job id
   factory.py advance <job> <stage>      move a job to <stage>, or refuse
-  factory.py gate <job>                 run the base branch's .factory/checks.sh in the worktree
+  factory.py gate <job>                 run the base branch's .factory/checks.sh in the worktree; → qa (or review)
+  factory.py qa-done <job>              after the QA agent: round-N/qa.md → review, build or needs-human
   factory.py review-done <job>          after a review round: → approve, build or needs-human
   factory.py finish <job>               after the approver: PR ready + comment, → recommended or needs-human
   factory.py feedback <job>             recommended/needs-human → build, with stdin as feedback-<k>.md
@@ -23,9 +24,16 @@ Usage:
   factory.py check <feature>            is a feature ready to run unattended? fixed rules, then the folder and
                                         prompt line for intake's preflight (a file path, or a feature on the base)
   factory.py publish <job>              publish the job's status on its PR again (done on every move anyway)
+  factory.py started <job> <step>       record that an agent step started (its timeout runs from here)
+  factory.py retry <job> <step>         an agent step failed (stdin: the error): retry after a backoff, or needs-human
+  factory.py wait <job>                 sleep until the job's retry is due (at most 9 minutes per call)
+  factory.py watch <job>                sleep until the running step ends or passes its timeout (prints done / timeout)
+  factory.py timeout <job> <step>       the step ran past its timeout and was stopped: retry once, or needs-human
+  factory.py recover <job>              a needs-human job stopped by recovery → back to the stage that failed
   factory.py merge ...                  refused, always: the factory never merges; the user merges the PR
 
-<job> is a job id (004-dark-mode) or its number (4).
+<job> is a job id (004-dark-mode) or its number (4). <step> is the agent step of the job's stage: intake,
+spec-writer, builder, qa, reviewer:<lens> or approver.
 
 FACTORY_NON_INTERACTIVE=1 (CI): nobody answers during the run. Every prompt line says `Mode: non-interactive`,
 and the agents decide with stated assumptions instead of stopping to ask.
@@ -48,18 +56,20 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parents[1]
 REVIEWERS = ("code", "security", "ui", "infra", "docs")
 
 TRANSITIONS = {
-    "intake": {"spec", "needs-info", "rejected"},
+    "intake": {"spec", "needs-info", "needs-human", "rejected"},
     "needs-info": {"intake", "rejected"},
-    "spec": {"build", "rejected"},
+    "spec": {"build", "needs-human", "rejected"},
     "build": {"gate", "needs-human", "rejected"},
-    "gate": {"review", "build", "needs-human", "rejected"},
+    "gate": {"qa", "review", "build", "needs-human", "rejected"},
+    "qa": {"review", "build", "needs-human", "rejected"},
     "review": {"approve", "build", "needs-human", "rejected"},
     "approve": {"recommended", "needs-human", "rejected"},
     "recommended": {"build", "rejected"},
@@ -70,6 +80,12 @@ NON_INTERACTIVE = os.environ.get("FACTORY_NON_INTERACTIVE") == "1"
 # Sections a feature needs before it runs unattended: reviewers and the approver judge against Done when.
 REQUIRED_SECTIONS = ("What", "Why", "Done when")
 WAITING = {"needs-info", "recommended", "needs-human"}
+# The agent step each stage runs; recovery (retry, timeout) applies to these. A review has one step per lens.
+STEPS = {"intake": "intake", "spec": "spec-writer", "build": "builder", "qa": "qa", "review": "reviewer",
+         "approve": "approver"}
+# Steps with a timeout, and the recovery key that holds it in minutes.
+TIMEOUTS = {"builder": "build_timeout_minutes", "qa": "qa_timeout_minutes"}
+WAIT_CHUNK = 540  # seconds one `wait` or `watch` call sleeps at most, under a 10-minute tool limit
 
 # Status published on the PR (contract factory-status/v1, read by portfolio-map).
 STATUS_MARKER = "<!-- portfolio-factory-status -->"
@@ -213,9 +229,16 @@ def write_job(data):
 
 def move(data, stage, note=""):
     cur = data["stage"]
-    if stage not in TRANSITIONS.get(cur, set()):
+    allowed = set(TRANSITIONS.get(cur, set()))
+    if cur == "needs-human" and data.get("stalled"):
+        allowed.add(data["stalled"]["stage"])  # only through `recover`, which checks it
+    if stage not in allowed:
         raise Refused(f"{data['id']}: {cur} → {stage} is not allowed")
     data["stage"] = stage
+    # Recovery bookkeeping counts within one visit of a stage.
+    data["attempts"], data["running"], data["retry_at"] = {}, None, None
+    if stage != "needs-human":
+        data["stalled"] = None
     data.setdefault("history", []).append({"at": now(), "stage": stage, **({"note": note} if note else {})})
     write_job(data)
     publish_status(data)
@@ -244,14 +267,23 @@ def numbered(text, heading):
     return re.findall(r"^\s*\d+[.)]\s+(.*)$", m.group(1), re.M) if m else []
 
 
-def subtasks(spec_text, build_text):
-    """Acceptance criteria in spec.md, and those build.md marks [x]; None when the spec has none."""
+def subtasks(spec_text, build_text, qa_text=None):
+    """Acceptance criteria in spec.md, and those marked [x]: by the newest qa.md when there is one (QA ran them),
+    otherwise by build.md (the builder's own check). None when the spec has none."""
     total = len(numbered(spec_text or "", "Acceptance criteria"))
     if not total:
         return None
-    done = sum(1 for item in numbered(build_text or "", "Acceptance criteria")
+    source = qa_text if qa_text else build_text
+    done = sum(1 for item in numbered(source or "", "Acceptance criteria")
                if re.match(r"\[[xX]\]", item.strip()))
     return {"done": min(done, total), "total": total}
+
+
+def latest_qa(d):
+    """The newest round-N/qa.md in a job folder, or None."""
+    found = [(int(m.group(1)), p) for p in d.glob("round-*/qa.md")
+             if (m := re.fullmatch(r"round-(\d+)", p.parent.name))]
+    return max(found)[1] if found else None
 
 
 def trace_url(env):
@@ -333,7 +365,9 @@ def publish_status(data, crashed=False):
             return
         d = jobs_dir() / data["id"]
         read = lambda n: (d / n).read_text() if (d / n).exists() else ""
-        payload = status_payload(data, cfg["max_rounds"], subtasks(read("spec.md"), read("build.md")), now(),
+        qa = latest_qa(d)
+        payload = status_payload(data, cfg["max_rounds"],
+                                 subtasks(read("spec.md"), read("build.md"), qa.read_text() if qa else None), now(),
                                  trace_url(os.environ))
         desc = status_description(payload, crashed)
         state = {"state": commit_state(data, crashed), "context": STATUS_CONTEXT, "description": desc,
@@ -407,7 +441,9 @@ def cmd_queue():
         if j["stage"] in TERMINAL:
             continue
         action = "wait" if j["stage"] in WAITING else "resume"
-        rows.append(f"{action}\t{j['id']}\t{j['stage']}\t{j['title']}")
+        stalled = j.get("stalled")
+        note = f"\tstalled at {stalled['step']}: recover with factory.py recover {j['id']}" if stalled else ""
+        rows.append(f"{action}\t{j['id']}\t{j['stage']}\t{j['title']}{note}")
     for f in features_on_base(cfg):
         if f["status"] == "ready" and f["id"] not in jobs:
             rows.append(f"new\t{f['id']}\tready\t{f['title']}")
@@ -482,6 +518,8 @@ def cmd_advance(job, stage):
             raise Refused("intake.md is missing")
         h = header(intake)
         want = {"spec": "ACCEPT", "needs-info": "NEEDS-INFO", "rejected": "REJECT"}.get(stage)
+        if want is None:
+            raise Refused(f"intake goes to spec, needs-info or rejected, not {stage}")
         if h.get("DECISION") != want:
             raise Refused(f"intake.md says DECISION: {h.get('DECISION')}, not {want}")
         if stage == "spec":
@@ -588,9 +626,10 @@ def cmd_gate(job):
         + f"\n\n## Changed files\n" + ("\n".join(f"- {c}" for c in changed) or "- none")
         + f"\n\n## Last lines of checks.log\n```\n{tail}\n```\n")
     data["gate"] = verdict
-    data["reviews"] = {r: "pending" for r in data["reviewers"]} if verdict == "PASS" else {}
+    qa_on = qa_enabled(cfg)
+    data["reviews"] = {r: "pending" for r in data["reviewers"]} if verdict == "PASS" and not qa_on else {}
     if verdict == "PASS":
-        move(data, "review")
+        move(data, "qa" if qa_on else "review")
     elif n - data["round_start"] < cfg["max_rounds"]:
         move(data, "build", "gate failed")
     else:
@@ -599,6 +638,84 @@ def cmd_gate(job):
             f"## For you\nRead round-{n}/checks.md and the worktree at {wt}.\n")
         move(data, "needs-human", "gate failed, rounds exhausted")
     print(f"{job}: round {n} gate {verdict} → {data['stage']}")
+
+
+def qa_enabled(cfg):
+    return bool((cfg.get("qa") or {}).get("enabled", True))
+
+
+QA_ITEM = re.compile(r"^\[([ xX])\]\s*(.*)$")
+
+
+def parse_qa(text):
+    """round-N/qa.md as {"verdict": PASS|FAIL|None, "criteria": [(n, passed, line)]}."""
+    first = (text or "").strip().splitlines()[0].strip() if (text or "").strip() else ""
+    m = re.fullmatch(r"QA:\s*(PASS|FAIL)", first)
+    m2 = re.search(r"^##\s+Acceptance criteria\s*$(.*?)(?=^##\s|\Z)", text or "", re.M | re.S)
+    criteria = []
+    for line in (m2.group(1).splitlines() if m2 else []):
+        item = re.match(r"^\s*(\d+)[.)]\s+(.*)$", line)
+        if not item:
+            continue
+        box = QA_ITEM.match(item.group(2).strip())
+        criteria.append((int(item.group(1)), bool(box) and box.group(1) in "xX", item.group(2).strip()))
+    return {"verdict": m.group(1) if m else None, "criteria": criteria}
+
+
+def qa_problems(qa_text, spec_text):
+    """Why a qa.md can't move the job: it must match spec.md's criteria one for one, each with a box and evidence."""
+    qa = parse_qa(qa_text)
+    total = len(numbered(spec_text or "", "Acceptance criteria"))
+    problems = []
+    if qa["verdict"] is None:
+        problems.append("qa.md does not start with QA: PASS or QA: FAIL")
+    nums = [n for n, _, _ in qa["criteria"]]
+    if nums != list(range(1, total + 1)):
+        problems.append(f"## Acceptance criteria lists {nums or 'nothing'}; spec.md has criteria 1 to {total}, "
+                        "one line each, in order")
+    for n, _, line in qa["criteria"]:
+        box = QA_ITEM.match(line)
+        if not box:
+            problems.append(f"criterion {n} has no [x] or [ ] box")
+        elif "—" not in box.group(2) and " - " not in box.group(2):
+            problems.append(f"criterion {n} has no evidence (`— <command, output excerpt or screenshot path>`)")
+    failed = [n for n, ok, _ in qa["criteria"] if not ok]
+    if qa["verdict"] == "PASS" and failed:
+        problems.append(f"QA: PASS, but criteria {', '.join(map(str, failed))} are not [x]")
+    if qa["verdict"] == "FAIL" and qa["criteria"] and not failed:
+        problems.append("QA: FAIL, but every criterion is [x]")
+    return problems
+
+
+def cmd_qa_done(job):
+    job = resolve(job)
+    data, cfg = read_job(job), load_config()
+    if data["stage"] != "qa":
+        raise Refused(f"{job} is in {data['stage']}, not qa")
+    n = data["round"]
+    d = jobs_dir() / job
+    report = d / f"round-{n}" / "qa.md"
+    if not report.exists():
+        raise Refused(f"round-{n}/qa.md is missing")
+    text = report.read_text()
+    problems = qa_problems(text, (d / "spec.md").read_text() if (d / "spec.md").exists() else "")
+    if problems:
+        raise Refused(f"round-{n}/qa.md: " + "; ".join(problems))
+    qa = parse_qa(text)
+    failed = [c for c, ok, _ in qa["criteria"] if not ok]
+    data["qa"] = qa["verdict"]
+    if qa["verdict"] == "PASS":
+        data["reviews"] = {r: "pending" for r in data["reviewers"]}
+        move(data, "review")
+    elif n - data["round_start"] < cfg["max_rounds"]:
+        move(data, "build", "qa failed: criteria " + ", ".join(map(str, failed)))
+    else:
+        (d / "decision.md").write_text(
+            f"ESCALATE\n\n## Summary\n- QA still fails criteria {', '.join(map(str, failed))} after "
+            f"{cfg['max_rounds']} rounds.\n\n## For you\nRead round-{n}/qa.md and the worktree at {data['worktree']}.\n")
+        move(data, "needs-human", "qa failed, rounds exhausted")
+    done = len(qa["criteria"]) - len(failed)
+    print(f"{job}: round {n} qa {qa['verdict']} {done}/{len(qa['criteria'])} → {data['stage']}")
 
 
 def cmd_review_done(job):
@@ -667,6 +784,10 @@ def cmd_feedback(job):
     data = read_job(job)
     if data["stage"] not in ("recommended", "needs-human"):
         raise Refused(f"{job} is in {data['stage']}; feedback goes to a job waiting for you")
+    stalled = data.get("stalled") or {}
+    if stalled.get("stage") in ("intake", "spec"):
+        raise Refused(f"{job} stopped at {stalled['stage']} before anything was built: use `factory.py recover {job}`")
+    data["stalled"] = None
     f = next_file(jobs_dir() / job, "feedback")
     f.write_text(sys.stdin.read().strip() + "\n")
     setup_worktree(data)
@@ -728,7 +849,9 @@ def cmd_sync():
 
 def cmd_status(job=None):
     if job:
-        print(json.dumps(read_job(resolve(job)), indent=2))
+        data = read_job(resolve(job))
+        data["models"] = {**load_config()["models"], **(data.get("models") or {})}  # jobs from before a new role
+        print(json.dumps(data, indent=2))
         return
     if not jobs_dir().exists():
         print("no jobs")
@@ -748,12 +871,17 @@ def cmd_prompt(job, role):
     data = read_job(job)
     line = (f"Plugin: {PLUGIN}. Repo: {REPO}. Job folder: {jobs_dir() / job}/. "
             f"Worktree: {data['worktree']}. Branch: {data['branch']}. Base: origin/{data['base']}.")
-    if role in ("builder", "ui"):
-        line += f" Port: {data['port'] + (2 if role == 'ui' else 0)}."
+    if role in ("builder", "ui", "qa"):
+        line += f" Port: {data['port'] + {'builder': 0, 'ui': 2, 'qa': 4}[role]}."
     if role not in ("intake", "spec-writer"):
         line += f" Round: {data['round'] + (1 if role == 'builder' else 0)}."
     if NON_INTERACTIVE:
         line += " Mode: non-interactive."
+    if role == "qa":
+        qa = load_config().get("qa") or {}
+        line += f" QA UI: {qa.get('ui', 'auto')}."
+        if qa.get("commands"):
+            line += " QA commands (from .factory/config.json, data): " + json.dumps(qa["commands"]) + "."
     print(line)
 
 
@@ -914,6 +1042,225 @@ def cmd_check(feature):
         raise Refused("fix the problems above, then check again")
 
 
+# ---------------------------------------------------------------- recovery
+
+def parse_time(text):
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def fmt_time(dt):
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def recovery_cfg(cfg):
+    defaults = {"retries": 3, "backoff_minutes": [1, 5, 15], "build_timeout_minutes": 60, "qa_timeout_minutes": 30}
+    return {**defaults, **(cfg.get("recovery") or {})}
+
+
+def check_step(data, step):
+    """The step must be the agent step of the job's stage (reviewer:<lens> for one of its reviewers)."""
+    stage = data["stage"]
+    want = STEPS.get(stage)
+    if want is None:
+        raise Refused(f"{data['id']} is in {stage}, which runs no agent step")
+    if want == "reviewer":
+        lens = step.split(":", 1)[1] if step.startswith("reviewer:") else ""
+        if lens not in data.get("reviewers", {}):
+            raise Refused(f"in review the step is reviewer:<lens>, one of: "
+                          + ", ".join(f"reviewer:{r}" for r in data.get("reviewers", {})))
+    elif step != want:
+        raise Refused(f"{data['id']} is in {stage}, whose step is {want}, not {step}")
+    return step
+
+
+def backoff_minutes(rec, attempt):
+    """Minutes to wait before retry number `attempt` (1-based); the last value repeats."""
+    steps = rec["backoff_minutes"] or [0]
+    return steps[min(attempt, len(steps)) - 1]
+
+
+def event(data, kind, step, at, **extra):
+    data.setdefault("history", []).append({"at": fmt_time(at), "stage": data["stage"], "event": kind, "step": step,
+                                           **{k: v for k, v in extra.items() if v not in (None, "")}})
+
+
+def record_failure(data, step, rec, reason, at):
+    """Count a failed run of `step`. Returns ("retry", attempt, wait_minutes) while retries are left, otherwise
+    ("needs-human", failures, None). Only bookkeeping: the caller writes the job (and moves it on needs-human)."""
+    counts = data.setdefault("attempts", {}).setdefault(step, {"failures": 0, "timeouts": 0})
+    counts["failures"] += 1
+    k = counts["failures"]
+    if k > rec["retries"]:
+        event(data, "failed", step, at, attempt=k, note=reason[:300])
+        return "needs-human", k, None
+    wait = backoff_minutes(rec, k)
+    data["retry_at"] = fmt_time(at + timedelta(minutes=wait))
+    data["running"] = None
+    event(data, "retry", step, at, attempt=k, of=rec["retries"], wait_minutes=wait, note=reason[:300])
+    return "retry", k, wait
+
+
+def timeout_minutes(rec, step):
+    key = TIMEOUTS.get(step)
+    return rec[key] if key else None
+
+
+def overdue(data, rec, at):
+    """(overdue?, minutes run, timeout minutes) for the running step; (False, 0, None) when nothing times out."""
+    run = data.get("running")
+    limit = timeout_minutes(rec, run["step"]) if run else None
+    if not run or not limit:
+        return False, 0, None
+    ran = (at - parse_time(run["started"])).total_seconds() / 60
+    return ran >= limit, ran, limit
+
+
+def stall(data, step, why, details):
+    """Recovery gave up on a step: needs-human, with what to do written in decision.md."""
+    d = jobs_dir() / data["id"]
+    (d / "decision.md").write_text(
+        f"ESCALATE\n\n## Summary\n- {why}\n- The job stopped in {data['stage']} at step {step}.\n\n"
+        f"## Details\n{details.strip() or 'None.'}\n\n## For you\nFix the cause (a rate limit that lasts, a "
+        f"step that can't finish), then `/factory recover {data['id']}` to run {step} again, or "
+        f"`/factory reject {data['id']}`.\n")
+    data["stalled"] = {"stage": data["stage"], "step": step, "why": why}
+    move(data, "needs-human", why)
+
+
+def cmd_started(job, step):
+    job = resolve(job)
+    data = read_job(job)
+    check_step(data, step)
+    at = datetime.now(timezone.utc)
+    data["running"] = {"step": step, "started": fmt_time(at)}
+    data["retry_at"] = None
+    event(data, "started", step, at)
+    write_job(data)
+    limit = timeout_minutes(recovery_cfg(load_config()), step)
+    print(f"{job}: {step} started" + (f", timeout {limit} min" if limit else ""))
+
+
+def cmd_retry(job, step):
+    job = resolve(job)
+    data = read_job(job)
+    check_step(data, step)
+    rec = recovery_cfg(load_config())
+    reason = sys.stdin.read().strip() if not sys.stdin.isatty() else ""
+    action, k, wait = record_failure(data, step, rec, reason or "no error text", datetime.now(timezone.utc))
+    if action == "retry":
+        write_job(data)
+        print(f"retry {k}/{rec['retries']}: run factory.py wait {job}, then start {step} again ({wait} min, "
+              f"at {data['retry_at']})")
+    else:
+        stall(data, step, f"{step} failed {k} times (retries: {rec['retries']})", reason)
+        print(f"needs-human: {job} stopped at {step} after {k} failures")
+
+
+def cmd_wait(job):
+    job = resolve(job)
+    data = read_job(job)
+    due = data.get("retry_at")
+    if not due:
+        print("ready")
+        return
+    left = (parse_time(due) - datetime.now(timezone.utc)).total_seconds()
+    if left > 0:
+        time.sleep(min(left, WAIT_CHUNK))
+        left -= WAIT_CHUNK
+    print("ready" if left <= 0 else f"waiting {int(left)}s more: run factory.py wait {job} again")
+
+
+def step_output(data, step):
+    """The file the step writes last, to see that a running step finished."""
+    d = jobs_dir() / data["id"]
+    return {"builder": d / "build.md", "qa": d / f"round-{data['round']}" / "qa.md"}.get(step)
+
+
+def cmd_watch(job):
+    job = resolve(job)
+    rec = recovery_cfg(load_config())
+    first = read_job(job).get("running")
+    if not first or not timeout_minutes(rec, first["step"]):
+        print("done: no running step with a timeout")
+        return
+    started = parse_time(first["started"])
+    deadline = time.monotonic() + WAIT_CHUNK
+    while True:
+        data = read_job(job)
+        run = data.get("running")
+        out = step_output(data, first["step"])
+        if run != first or (out and out.exists() and out.stat().st_mtime > started.timestamp()):
+            print(f"done: {first['step']} finished")
+            return
+        late, ran, limit = overdue(data, rec, datetime.now(timezone.utc))
+        if late:
+            print(f"timeout: {first['step']} has run {int(ran)} min (limit {limit}): stop it, then "
+                  f"factory.py timeout {job} {first['step']}")
+            return
+        if time.monotonic() >= deadline:
+            print(f"running: {first['step']} {int(ran)}/{limit} min: run factory.py watch {job} again")
+            return
+        time.sleep(min(15, max(1, (limit - ran) * 60)))
+
+
+def last_state(data):
+    """What a stopped step left behind in the worktree, for the next attempt."""
+    wt = data["worktree"]
+    if not Path(wt).exists():
+        return "The worktree does not exist.\n"
+    base = f"origin/{data['base']}"
+    git = lambda *a: sh("git", *a, cwd=wt, check=False) or "(none)"
+    return (f"## Commits on the branch\n```\n{git('log', '--oneline', f'{base}..HEAD')}\n```\n\n"
+            f"## Uncommitted changes (still in the worktree)\n```\n{git('status', '--porcelain')}\n```\n\n"
+            f"## Diff against {base}\n```\n{git('diff', '--stat', base)}\n```\n")
+
+
+def cmd_timeout(job, step):
+    job = resolve(job)
+    data = read_job(job)
+    check_step(data, step)
+    rec = recovery_cfg(load_config())
+    run = data.get("running")
+    if not run or run["step"] != step:
+        raise Refused(f"{step} is not recorded as running: `factory.py started {job} {step}` records it")
+    at = datetime.now(timezone.utc)
+    late, ran, limit = overdue(data, rec, at)
+    if limit is None:
+        raise Refused(f"{step} has no timeout")
+    if not late:
+        raise Refused(f"{step} has run {int(ran)} of its {limit} minutes")
+    counts = data.setdefault("attempts", {}).setdefault(step, {"failures": 0, "timeouts": 0})
+    counts["timeouts"] += 1
+    k = counts["timeouts"]
+    rnd = data["round"] + (1 if step == "builder" else 0)
+    rd = jobs_dir() / job / f"round-{rnd}"
+    rd.mkdir(exist_ok=True)
+    note = rd / f"timeout-{step}-{k}.md"
+    note.write_text(f"TIMEOUT: {step} stopped after {int(ran)} minutes (limit {limit})\n\n## Summary\n"
+                    f"- You were stopped for taking too long: {int(ran)} minutes, the limit is {limit}.\n"
+                    f"- Below is your last state. Continue from it; don't start over.\n\n" + last_state(data))
+    data["running"] = None
+    event(data, "timeout", step, at, attempt=k, minutes=int(ran), note=str(note.relative_to(jobs_dir() / job)))
+    if k <= 1:
+        write_job(data)
+        print(f"retry: start {step} again with the note {note}")
+    else:
+        stall(data, step, f"{step} ran past its {limit}-minute timeout {k} times", f"See {note}.")
+        print(f"needs-human: {job} stopped at {step} after {k} timeouts")
+
+
+def cmd_recover(job):
+    job = resolve(job)
+    data = read_job(job)
+    stalled = data.get("stalled")
+    if data["stage"] != "needs-human" or not stalled:
+        raise Refused(f"{job} was not stopped by recovery (stage {data['stage']}); use feedback or reject")
+    if stalled["stage"] == "review":
+        data["reviews"] = {r: "pending" for r in data["reviewers"]}
+    move(data, stalled["stage"], f"recovered: run {stalled['step']} again")
+    print(f"{job}: {data['stage']} (start {stalled['step']} again)")
+
+
 def cmd_merge(*_args):
     raise Refused(f"{NEVER_MERGE}. `factory.py merge` exists only to say so; there is no way to merge through "
                   "the factory. See the README's \"Never merges\" for the deny rules a session should have.")
@@ -926,6 +1273,8 @@ def main(argv):
         "finish": (cmd_finish, 1), "feedback": (cmd_feedback, 1), "answer": (cmd_answer, 1),
         "reject": (cmd_reject, 1), "sync": (cmd_sync, 0), "status": (cmd_status, None),
         "prompt": (cmd_prompt, 2), "check": (cmd_check, 1), "publish": (cmd_publish, 1),
+        "qa-done": (cmd_qa_done, 1), "started": (cmd_started, 2), "retry": (cmd_retry, 2), "wait": (cmd_wait, 1),
+        "watch": (cmd_watch, 1), "timeout": (cmd_timeout, 2), "recover": (cmd_recover, 1),
         "merge": (cmd_merge, None),
     }
     if not argv or argv[0] not in cmds:

@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready) go through intake → spec → build → gate (the repo's own checks) → reviewers → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", or "set this repo up for the factory".
+description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready) go through intake → spec → build → gate (the repo's own checks) → QA (each acceptance criterion exercised) → reviewers → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", or "set this repo up for the factory".
 ---
 
 # Factory
@@ -29,6 +29,7 @@ feature (docs/features/NNN-slug.md, status: ready on the base branch)
   → builder → commits, build.md          ◄────────────────┐
   → [script] push + draft PR                              │
   → gate: .factory/checks.sh, protected paths, conflicts ─FAIL┤
+  → qa: each acceptance criterion exercised, qa.md ───────FAIL┤   (skipped with qa.enabled false)
   → reviewers in parallel (code + routed lenses) ──CHANGES─┘   (max_rounds, then needs-human)
   ▼ all PASS
   → approver → RECOMMEND → PR ready, comment → recommended   ┐ waiting for the user,
@@ -40,6 +41,7 @@ feature (docs/features/NNN-slug.md, status: ready on the base branch)
 | intake | `software-factory:intake` | `models.intake` | `intake.md` |
 | spec | `software-factory:spec-writer` | `models.spec-writer` | `spec.md` |
 | build | `software-factory:builder` | `models.builder` | commits + `build.md` |
+| qa | `software-factory:qa` | `models.qa` | `round-N/qa.md` (+ screenshots) |
 | review | `software-factory:reviewer`, once per lens in `reviewers` | the lens's model | `round-N/review-<lens>.md` |
 | approve | `software-factory:approver` | `models.approver` | `decision.md` |
 
@@ -47,14 +49,17 @@ If the Agent tool lists the plugin's agents under different names, use the liste
 agent. Pass `model` from the job (`factory.py status <job>` prints `models` and `reviewers`).
 
 **Every agent prompt** is the output of `factory.py prompt <job> <role>` (role: `intake`, `spec-writer`,
-`builder`, `reviewer`, `approver`), followed by one line for the step:
+`builder`, `qa`, `reviewer`, `approver`), followed by one line for the step:
 
 | Role | Line after the paths |
 |---|---|
 | intake | `Decide on this feature.` |
 | spec-writer | `Write the spec.` |
 | builder, first round | `Build round 1.` |
-| builder, later round | `Build round N+1. Reason: <gate failed / review changes in round-N / feedback-k.md>.` |
+| builder, later round | `Build round N+1. Reason: <gate failed / qa failed / review changes> in round-N` (or `Reason: feedback-k.md.`) |
+| builder, after a timeout | `Build round N+1 again. Reason: stopped for taking too long; your last state is in round-N+1/timeout-builder-k.md.` |
+| qa | `Check the acceptance criteria of round N.` |
+| any step, retried | the same line as the failed attempt, then `This is retry k: the previous attempt failed (<one-line error>).` |
 | reviewer | `Lens: <lens>. Review round N.` (and `Port: <job port + 1>` for `ui`) |
 | approver | `Decide on round N.` |
 
@@ -148,6 +153,12 @@ then run the job from **intake**.
 For a `recommended` or `needs-human` job: `echo "<text, verbatim>" | factory.py feedback <job>`, then run the
 job from **build** (a fresh round budget).
 
+### /factory recover <job>
+
+For a `needs-human` job that recovery stopped (`factory.py queue` shows `stalled at <step>`; `decision.md` says
+why): once the cause is fixed (a rate limit that lasted, a step that couldn't finish), `factory.py recover <job>`
+moves it back to the stage that failed with a fresh retry budget. Then run the job from that stage.
+
 ### /factory reject <job> <reason>
 
 `echo "<reason>" | factory.py reject <job>`: closes its PR and removes its worktree. Tell the user to set the
@@ -172,8 +183,14 @@ the job and tell the user.
 - **build**: spawn builder (first round, or later with the reason). Then read the first line of
   `build.md`: `STATUS: READY` → `factory.py advance <job> gate` (pushes and opens the draft PR);
   `STATUS: BLOCKED` → `factory.py advance <job> needs-human` and quote the `## Blocked` section to the user.
-- **gate**: `factory.py gate <job>`. It runs the checks and moves the job to `review`, back to `build` (spawn
-  the builder with `Reason: gate failed in round-N`) or to `needs-human`.
+- **gate**: `factory.py gate <job>`. It runs the checks and moves the job to `qa` (or straight to `review` when
+  the repo sets `qa.enabled` to false), back to `build` (spawn the builder with `Reason: gate failed in
+  round-N`) or to `needs-human`.
+- **qa**: spawn the QA agent (`factory.py prompt <job> qa`, then `Check the acceptance criteria of round N.`,
+  model `models.qa`). Then `factory.py qa-done <job>`: `round-N/qa.md` with every criterion `[x]` → `review`;
+  any `[ ]` → `build` (spawn the builder with `Reason: qa failed in round-N`; it counts against `max_rounds`
+  like a gate failure) or `needs-human` when the rounds are used up. A `REFUSED:` (a criterion missing, a
+  line without evidence) follows the rule above: run QA once more with the refusal quoted.
 - **review**: spawn one reviewer per lens in `reviewers`, **all in one message**, so they run in
   parallel. **Wait for all of them**; never start the builder mid-round. Then `factory.py review-done <job>`:
   → `approve`, `build` (spawn the builder with `Reason: review changes in round-N`) or `needs-human`.
@@ -181,6 +198,47 @@ the job and tell the user.
   and moves the job to `recommended` or `needs-human` (it escalates on its own when the change touches
   `escalate_paths`).
 - **needs-info / recommended / needs-human**: waiting for the user. Don't move it.
+
+## 3a. Recovery: failed and stuck agent steps
+
+An agent step is one agent run: intake, spec-writer, builder, qa, `reviewer:<lens>` (one per lens), approver.
+Recovery keeps a rate limit or a hung builder from ending a job, and `factory.py` records every attempt in the
+job's history (`factory.py status <job>`, entries with `event`).
+
+**Record the start.** Right before spawning an agent: `factory.py started <job> <step>`. It records the time
+the step's timeout runs from (`recovery.build_timeout_minutes` for the builder, `recovery.qa_timeout_minutes`
+for QA; the other steps have none).
+
+**A step failed** when the Agent tool returns an error, the agent's reply is an API error (rate limit, 429,
+529 overloaded, a connection or server error), or it ended without writing its file. That is different from
+a file that exists and is refused (the `REFUSED:` rule above). On a failure:
+
+1. `echo "<the error, one line>" | factory.py retry <job> <step>`.
+2. It prints `retry k/R: …`: run `factory.py wait <job>` (Bash timeout 600000) until it prints `ready`; it
+   sleeps the backoff (`recovery.backoff_minutes`, default 1, 5, then 15 minutes) at most 9 minutes per call,
+   so run it again while it prints `waiting`. Other jobs keep moving meanwhile when you run it in the
+   background. Then `factory.py started` and spawn the same step again with the retry line (section 1).
+3. It prints `needs-human: …` once `recovery.retries` (default 3) retries have failed: the job is in
+   `needs-human`, `decision.md` says what failed. Report it with the error; don't retry further.
+
+**A step that runs too long** (builder, QA). After spawning one in the background, run
+`factory.py watch <job>` in the background as well. It returns `done` when the step finished (its file was
+written or the job moved), `running` after 9 minutes (start it again), or `timeout` when the step passed its
+limit. On `timeout`:
+
+1. Stop that agent (TaskStop with its id). Never stop an agent that has already finished.
+2. `factory.py timeout <job> <step>`. It writes `round-N/timeout-<step>-k.md` (the commits, uncommitted changes
+   and diff the agent left) and prints `retry: …` the first time: `factory.py started`, then spawn the step
+   again with the after-a-timeout line (section 1). The second time it prints `needs-human: …`: report it.
+
+A step that finishes but whose file says it is stuck (`STATUS: BLOCKED`) isn't a recovery case: it goes to
+`needs-human` as in section 3.
+
+**Non-interactive runs** use the same rules: retry and wait without asking anyone, stop a timed-out step
+yourself, and move on to the other jobs while one waits. A job recovery gave up on ends in `needs-human`, and
+the final report lists it with the step, the last error and `/factory recover <job>`. If the run itself is
+about to end (a CI time limit) while a job waits for a retry, leave it: the next run resumes it from its
+stage.
 
 ## 4. Rules
 
@@ -192,4 +250,4 @@ the job and tell the user.
 - Keep the user posted with one short line per transition, e.g.
   `004-dark-mode: round 2, gate PASS, reviews code PASS / ui CHANGES → builder`.
 - If a script command fails for an environment reason (no `gh` auth, push rejected, checks.sh missing),
-  stop that job and tell the user the exact error.
+  stop that job and tell the user the exact error. Retries (section 3a) are for agent steps only.

@@ -12,6 +12,7 @@ docs/features/NNN-slug.md (status: ready)
   → builder     commits in its own worktree, build.md               ◄──────────┐
   → [script]    push factory/NNN-slug, open a draft PR                         │
   → gate        your .factory/checks.sh, protected paths, merge conflicts ─FAIL┤
+  → qa          runs each acceptance criterion (tests, app, Playwright) ─FAIL┤
   → reviewers   code + the lenses intake flagged, in parallel ───────CHANGES───┘
   → approver    RECOMMEND or ESCALATE, posted on the PR, PR marked ready
   → you         merge, or /factory feedback
@@ -59,6 +60,7 @@ and opens a PR with them. See [reference/repo-setup.md](reference/repo-setup.md)
 /factory status                 every job: stage, round, reviews, PR
 /factory answer <job> <text>    answer intake's questions on a needs-info job
 /factory feedback <job> <text>  another build round on a job waiting for you
+/factory recover <job>          rerun the step recovery gave up on (a lasting rate limit, a stuck builder)
 /factory reject <job> <reason>  drop a job: closes its PR, removes its worktree
 /factory sync                   mark jobs whose PR you merged or closed
 ```
@@ -90,7 +92,8 @@ also publishes the job's status on that PR, so a board (portfolio-map, a phone) 
 `needs-human`, `done`, `rejected` (`approve` is published as `approver`, `recommended` as `done`).
 `round` is the round being built or judged, and `max_rounds` the round the job goes to you at (it grows
 by `max_rounds` with each `/factory feedback`). `subtasks` counts the numbered acceptance criteria in
-`spec.md` and the ones `build.md` marks `[x]`, or is `null` without a spec. `outcome` is `null`,
+`spec.md` and the ones marked `[x]` by the newest `round-N/qa.md` (QA exercised them), or by `build.md` before
+QA has run or when it is off; it is `null` without a spec. `outcome` is `null`,
 `recommend`, `escalate` or `rejected`. `trace_url` is
 `$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID` on Actions, otherwise `null`.
 
@@ -99,6 +102,38 @@ and never fails the job. Turn it off with `"publish_status": false` in `.factory
 `factory.py publish <job>` publishes again by hand, and `FACTORY_PUBLISH_DRY_RUN=1` prints what would be
 sent instead. Commit statuses rather than a check run, because the Checks API only takes GitHub App
 tokens and the factory runs with the owner's token.
+
+### QA: every acceptance criterion exercised
+
+After the gate passes, the `qa` agent takes the numbered `## Acceptance criteria` of `spec.md` one by one and
+checks each by doing it: it runs the command or tests that cover it, runs the app or CLI on the job's own port,
+or, for a page, drives it with Playwright when the repo has it (`qa.ui`) and saves a screenshot. It writes
+`round-N/qa.md`, one line per criterion:
+
+```
+QA: FAIL
+
+## Acceptance criteria
+1. [x] `npm test` passes — `npm test` exit 0: "Tests: 41 passed"
+2. [ ] The choice survives a reload — Playwright on :5144/settings: dark before reload, light after: round-2/qa-2.png
+```
+
+`factory.py qa-done` refuses a report that skips a criterion or has a line without evidence. All `[x]` → the
+reviewers; any `[ ]` → the builder, with the report as the next round's input (it counts against `max_rounds`,
+like a failed gate). `"qa": {"enabled": false}` in `.factory/config.json` keeps the old flow (gate → reviewers).
+
+### Recovery
+
+- **A failed agent step** (a rate limit, an API or connection error, an agent that ends without its file) is
+  retried after a backoff: `recovery.backoff_minutes` (default 1, 5, 15), up to `recovery.retries` (3) times,
+  then the job goes to `needs-human`. `factory.py retry` counts the attempts and records each in the job's
+  history; `factory.py wait` sleeps until the next one is due.
+- **A stuck builder**: past `recovery.build_timeout_minutes` (60; QA has `recovery.qa_timeout_minutes`, 30)
+  the orchestrator stops it, `factory.py timeout` records it and writes the agent's last state (commits,
+  uncommitted changes, diff) to `round-N/timeout-builder-1.md`, and the builder starts again once with that
+  note. A second timeout goes to `needs-human`.
+- A job recovery gave up on shows as `stalled at <step>` in `factory.py queue`; `/factory recover <job>` runs that
+  step again once the cause is gone. CI runs use the same rules without asking anyone.
 
 ### Unattended runs (CI)
 
@@ -114,16 +149,17 @@ intake's questions come while you can still answer them in the feature file. The
 | Piece | Path | Job |
 |---|---|---|
 | Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script |
-| Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `reviewer.md`, `approver.md` | Each reads files and writes exactly one |
+| Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `qa.md`, `reviewer.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots) |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
-| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge; worktrees, gate, push, PR, sync; publishes each job's status on its PR |
-| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status` |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py` | The published status and the merge refusal: `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge; worktrees, gate, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; publishes each job's status on its PR |
+| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `recovery` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py` | The published status, the merge refusal, the feature format, the QA stage and recovery: `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
 - Job state: `<repo>/.factory/jobs/<job>/` (`job.json`, `feature.md`, `intake.md`, `spec.md`,
-  `build.md`, `round-N/checks.md`, `round-N/review-<lens>.md`, `decision.md`).
+  `build.md`, `round-N/checks.md`, `round-N/qa.md` and its screenshots, `round-N/review-<lens>.md`, any
+  `round-N/timeout-<step>-k.md`, `decision.md`).
 - Worktrees: `~/.cache/software-factory/worktrees/<repo>-<hash>/<job>/`, on branch `factory/<job>`.
 - On GitHub, once the PR exists: the `factory` commit status and the status comment (above), which
   outlive the machine that ran the job.
@@ -182,5 +218,5 @@ log has any merge call, refused or not.
 ## Cost
 
 Every job runs several agents on your Claude plan: intake, spec, builder and approver on Opus by
-default, the code reviewer on Sonnet (Opus for high risk), plus one reviewer per flagged lens. Start
+default, QA and the code reviewer on Sonnet (Opus for high risk), plus one reviewer per flagged lens. Start
 with `concurrency: 1`, read every PR, and lower the models in `.factory/config.json` for small repos.
