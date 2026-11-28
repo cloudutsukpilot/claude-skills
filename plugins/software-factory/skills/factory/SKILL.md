@@ -57,7 +57,8 @@ agent. Pass `model` from the job (`factory.py status <job>` prints `models` and 
 **Every agent prompt** is the output of `factory.py prompt <job> <role>` (role: `intake`, `spec-writer`,
 `builder`, `qa`, `resolver`, `reviewer`, `insights`, `approver`), followed by one line for the step. For intake and
 the builder the output can run past the paths line: a **Before you start** block (lessons from `docs/memory/`
-that match the feature, also written to `checklist.md`). Pass the whole output, then the step line:
+that match the feature, also written to `checklist.md`); for QA, a **Feature sub-tasks** list. Pass the whole
+output, then the step line:
 
 | Role | Line after the paths |
 |---|---|
@@ -135,7 +136,10 @@ opened or merged (a file path on the branch), or for a feature on the base branc
    is already built: the commit and PR that *added the feature file* carry the feature's title too, and
    they changed nothing but `docs/features/`. Deciding whether it already exists is intake's job (it reads
    the code and can REJECT); yours is to run it.
-2. With `<feature>` given, work only on that one (`factory.py create <feature>` if it has no job).
+2. With `<feature>` given, work only on that one (`factory.py create <feature>` if it has no job). When the user
+   names the feature's Jira issue (`/factory run 014 --issue PMAP-12`), create it with
+   `factory.py create <feature> --issue-key PMAP-12`; in CI the key arrives as `FACTORY_ISSUE_KEY` and `create`
+   picks it up by itself. Either way the job's branch, commits and PR title carry the key (README, "Jira issue keys").
 3. Otherwise resume every `resume` job, then start `new` features in order with `factory.py create <feature>`,
    keeping at most `concurrency` jobs moving at once. Spawn agents as background agents so jobs
    progress in parallel; drive each job by its stage (section 3) whenever one of its agents finishes.
@@ -230,7 +234,8 @@ the job and tell the user.
   model `models.qa`). Then `factory.py qa-done <job>`: `round-N/qa.md` with every criterion `[x]` → `review`;
   any `[ ]` → `build` (spawn the builder with `Reason: qa failed in round-N`; it counts against `max_rounds`
   like a gate failure) or `needs-human` when the rounds are used up. A `REFUSED:` (a criterion missing, a
-  line without evidence) follows the rule above: run QA once more with the refusal quoted.
+  line without evidence, a feature sub-task missing or ticked without a passing criterion) follows the rule
+  above: run QA once more with the refusal quoted.
 - **review**: spawn one reviewer per lens in `reviewers`, **all in one message**, so they run in
   parallel. **Wait for all of them**; never start the builder mid-round. Then `factory.py review-done <job>`:
   → `insights` (every verdict PASS; `approve` when the repo sets `memory.enabled` false), `build` (spawn the

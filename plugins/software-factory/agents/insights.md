@@ -73,7 +73,8 @@ Then commit, from the worktree:
 cd <worktree> && git add docs/memory && git commit -q -m "Record lessons from <job id> in docs/memory"
 ```
 
-One commit, only `docs/memory/` in it, the worktree clean afterwards. A short message, no attribution lines.
+One commit, only `docs/memory/` in it, the worktree clean afterwards. A short message, no attribution lines. When
+your prompt line has `Issue: <KEY>`, start the message with `<KEY>: ` (`PMAP-12: Record lessons from …`).
 
 ## Write insights.md
 

@@ -9,7 +9,10 @@ repo's main checkout.
 Usage:
   factory.py init-check                 is this repo set up? prints what is missing
   factory.py queue                      what /factory run should do: new features and unfinished jobs
-  factory.py create <feature>           new job for a `ready` feature (number, slug or path); prints the job id
+  factory.py create <feature> [--issue-key KEY] [--issue-url URL]
+                                        new job for a `ready` feature (number, slug or path); prints the job id.
+                                        With an issue key (or FACTORY_ISSUE_KEY): branch factory/NNN-KEY-slug,
+                                        commit subjects `KEY: …`, PR title `KEY …`
   factory.py advance <job> <stage>      move a job to <stage>, or refuse
   factory.py gate <job>                 run the base branch's .factory/checks.sh in the worktree; → qa (or review);
                                         a branch that conflicts with its base → resolve (base merged in, unfinished)
@@ -53,6 +56,11 @@ feature's component and the files it names (written to <job folder>/checklist.md
 A conflict with the base is resolved by merging the base into the job's branch (`git merge`, never a rebase), so
 the branch only ever moves forward and every push is a normal push: no force-push, no rewritten commits under
 the PR's reviews and statuses.
+
+An issue key (Jira, portfolio-map's mirror; `create --issue-key`, else FACTORY_ISSUE_KEY, limited to one feature by
+FACTORY_ISSUE_FEATURE) is kept in job.json: the branch is factory/NNN-KEY-slug, the commits the script makes and the
+ones the builder, resolver and insights agents make start `KEY: ` (their prompt line says `Issue: KEY.`), the PR
+title starts `KEY `, the PR body links the issue, and the published status carries `issue_key`.
 
 FACTORY_NON_INTERACTIVE=1 (CI): nobody answers during the run. Every prompt line says `Mode: non-interactive`,
 and the agents decide with stated assumptions instead of stopping to ask.
@@ -122,6 +130,61 @@ STATUS_CONTEXT = "factory"
 PUBLIC_STAGE = {"approve": "approver", "insights": "review", "recommended": "done", "merged": "done",
                 "closed": "rejected"}
 CURRENT = None  # the last job read, so a crash can be published on its PR
+
+# A tracker issue the job works (portfolio-map's Jira mirror): a Jira key such as PMAP-12. With one, the branch is
+# factory/NNN-KEY-slug (still factory/NNN-*), commit subjects start `KEY: ` and the PR title starts `KEY `, so
+# GitHub for Jira's Development panel lists them. It comes from `create --issue-key`, else FACTORY_ISSUE_KEY.
+ISSUE_KEY_RE = re.compile(r"[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8}")
+ISSUE_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+/browse/[A-Z][A-Z0-9_]{1,9}-[1-9][0-9]{0,8}")
+
+
+def issue_key(value):
+    """`value` when it is a well-formed issue key, else None."""
+    value = (value or "").strip()
+    return value if ISSUE_KEY_RE.fullmatch(value) else None
+
+
+def issue_url(value, key):
+    """`value` when it is an https browse link to issue `key`, else None."""
+    value = (value or "").strip()
+    return value if ISSUE_URL_RE.fullmatch(value) and value.endswith("/" + key) else None
+
+
+def issue_from_env(feature_id, env=None):
+    """The issue FACTORY_ISSUE_KEY names for this feature, as {"key", "url", "subtasks"}, or None.
+
+    FACTORY_ISSUE_FEATURE (a feature number), when set, limits the key to that feature, so a session that also
+    resumes other jobs doesn't put one feature's key on them. FACTORY_ISSUE_URL is the issue's browse link and
+    FACTORY_ISSUE_SUBTASKS the sub-task keys in order (comma-separated, an empty item for one not in Jira)."""
+    env = os.environ if env is None else env
+    raw = (env.get("FACTORY_ISSUE_KEY") or "").strip()
+    key = issue_key(raw)
+    if not key:
+        if raw:
+            print(f"warning: FACTORY_ISSUE_KEY {raw!r} is not an issue key: ignored", file=sys.stderr)
+        return None
+    only = (env.get("FACTORY_ISSUE_FEATURE") or "").strip()
+    if only and only.zfill(3) != feature_id[:3]:
+        return None
+    subs = (env.get("FACTORY_ISSUE_SUBTASKS") or "").strip()
+    return {"key": key, "url": issue_url(env.get("FACTORY_ISSUE_URL"), key),
+            "subtasks": [issue_key(s) for s in subs.split(",")] if subs else []}
+
+
+def job_branch(feature_id, key=None):
+    """factory/NNN-slug, or factory/NNN-KEY-slug with an issue key."""
+    return f"factory/{feature_id[:3]}-{key}{feature_id[3:]}" if key else f"factory/{feature_id}"
+
+
+def subject(data, text):
+    """A commit subject with the job's issue key in front (`KEY: …`) when it has one."""
+    key = (data or {}).get("issue_key")
+    return f"{key}: {text}" if key and not text.startswith(key) else text
+
+
+def pr_title(data):
+    key = data.get("issue_key")
+    return f"{key} {data['title']}" if key and not data["title"].startswith(key) else data["title"]
 
 
 class Refused(Exception):
@@ -325,20 +388,28 @@ def trace_url(env):
     return None
 
 
-def status_payload(data, max_rounds, subs, updated, trace):
-    """The factory-status/v1 JSON for a job."""
+def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
+    """The factory-status/v1 JSON for a job. Optional, additive fields (0.10.0): `issue_key` when the job works a
+    tracker issue, and `subtasks_done` / `subtasks_total` (1-based indices into the feature's sub-tasks that the
+    newest qa.md ticks) once QA has reported them."""
     stage = data["stage"]
     # While building, the round shown is the one being built; the gate counts it when it runs.
     rnd = data.get("round", 0) + (1 if stage == "build" else 0)
     outcome = {"recommended": "recommend", "merged": "recommend", "needs-human": "escalate",
                "rejected": "rejected", "closed": "rejected"}.get(stage)
-    return {
+    payload = {
         "schema": STATUS_SCHEMA, "job": data["id"], "feature": data["id"][:3],
         "feature_file": data.get("feature_path"), "branch": data.get("branch"),
         "stage": PUBLIC_STAGE.get(stage, stage), "round": rnd,
         "max_rounds": data.get("round_start", 0) + max_rounds, "subtasks": subs,
         "outcome": outcome, "updated": updated, "trace_url": trace,
     }
+    if data.get("issue_key"):
+        payload["issue_key"] = data["issue_key"]
+    if feature_subs and feature_subs.get("done") is not None:
+        payload["subtasks_done"] = feature_subs["done"]
+        payload["subtasks_total"] = feature_subs["total"]
+    return payload
 
 
 def commit_state(data, crashed=False):
@@ -399,9 +470,11 @@ def publish_status(data, crashed=False):
         d = jobs_dir() / data["id"]
         read = lambda n: (d / n).read_text() if (d / n).exists() else ""
         qa = latest_qa(d)
-        payload = status_payload(data, cfg["max_rounds"],
-                                 subtasks(read("spec.md"), read("build.md"), qa.read_text() if qa else None), now(),
-                                 trace_url(os.environ))
+        qa_text = qa.read_text() if qa else None
+        total = len(feature_subtasks(read("feature.md")))
+        fsubs = {"done": subtasks_done(qa_text, total), "total": total} if total and qa_text else None
+        payload = status_payload(data, cfg["max_rounds"], subtasks(read("spec.md"), read("build.md"), qa_text),
+                                 now(), trace_url(os.environ), fsubs)
         desc = status_description(payload, crashed, data["stage"])
         state = {"state": commit_state(data, crashed), "context": STATUS_CONTEXT, "description": desc,
                  "target_url": payload["trace_url"] or data.get("pr_url")}
@@ -486,7 +559,13 @@ def cmd_queue():
     print("\n".join(rows) if rows else "nothing queued")
 
 
-def cmd_create(feature):
+def cmd_create(feature, *opts):
+    issue_opts, rest = {}, list(opts)
+    while rest:
+        flag = rest.pop(0)
+        if flag not in ("--issue-key", "--issue-url") or not rest:
+            raise Refused(f"create takes <feature> [--issue-key KEY] [--issue-url URL], not {flag}")
+        issue_opts[flag] = rest.pop(0)
     cfg = load_config()
     feats = features_on_base(cfg)
     hit = [f for f in feats if f["id"] == feature or f["id"].startswith(f"{feature.zfill(3)}-")
@@ -506,14 +585,27 @@ def cmd_create(feature):
     d.mkdir(parents=True)
     (d / "feature.md").write_text(sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}", cwd=REPO) + "\n")
     num = int(f["id"][:3])
+    issue = issue_from_env(f["id"])
+    if "--issue-key" in issue_opts:
+        key = issue_key(issue_opts["--issue-key"])
+        if not key:
+            raise Refused(f"--issue-key {issue_opts['--issue-key']!r} is not an issue key (like PMAP-12)")
+        same = issue if issue and issue["key"] == key else None
+        issue = {"key": key, "url": issue_url(issue_opts.get("--issue-url"), key) or (same or {}).get("url"),
+                 "subtasks": (same or {}).get("subtasks", [])}
+    key = issue["key"] if issue else None
     data = {
         "id": f["id"], "title": f["title"], "feature_path": f["path"], "base": cfg["base_branch"],
-        "branch": f"factory/{f['id']}", "worktree": str(worktree_root() / f["id"]),
+        "branch": job_branch(f["id"], key), "worktree": str(worktree_root() / f["id"]),
+        "issue_key": key, "issue_url": issue["url"] if issue else None,
+        "issue_subtasks": issue["subtasks"] if issue else [],
         "port": 5100 + 10 * (num % 100), "stage": "intake", "round": 0, "round_start": 0,
         "risk": None, "surfaces": [], "models": cfg["models"], "reviewers": {}, "reviews": {}, "pr": None,
         "created": now(), "history": [{"at": now(), "stage": "intake"}],
     }
     write_job(data)
+    if key:
+        print(f"{f['id']}: issue {key}, branch {data['branch']}", file=sys.stderr)
     print(f["id"])
 
 
@@ -594,6 +686,26 @@ def cmd_advance(job, stage):
     print(f"{job}: {stage}")
 
 
+def issue_lines(data, d):
+    """The PR body's lines for the job's issue and its sub-tasks: links when the issue's URL is known."""
+    key = data.get("issue_key")
+    if not key:
+        return ""
+    url = data.get("issue_url")
+    out = f"Jira: [{key}]({url})\n" if url else f"Jira: {key}\n"
+    feature = (d / "feature.md").read_text() if (d / "feature.md").exists() else ""
+    subs = feature_subtasks(feature)
+    keys = data.get("issue_subtasks") or []
+    if subs and any(keys):
+        site = url.rsplit("/browse/", 1)[0] if url else None
+        out += "\nSub-tasks:\n"
+        for i, text in enumerate(subs, start=1):
+            k = keys[i - 1] if i <= len(keys) else None
+            ref = (f"[{k}]({site}/browse/{k})" if site else k) if k else "not in Jira"
+            out += f"{i}. {ref}: {text}\n"
+    return out + "\n"
+
+
 def push_and_pr(data):
     wt = data["worktree"]
     sh("git", "push", "-q", "-u", "origin", f"{data['branch']}:{data['branch']}", cwd=wt)
@@ -612,11 +724,12 @@ def push_and_pr(data):
     if m:
         intake_scope = m.group(1).strip()
     body = (f"Built by the software factory from [`{data['feature_path']}`]({data['feature_path']}).\n\n"
+            + issue_lines(data, d) +
             f"## Scope\n{intake_scope}\n\n"
             f"The spec, build notes and reviews are in `.factory/jobs/{data['id']}/` in the main checkout. "
             f"This PR stays a draft until the factory's reviews pass; the factory never merges it.\n")
     url = sh("gh", "pr", "create", "--draft", "--base", data["base"], "--head", data["branch"],
-             "--title", data["title"], "--body", body, cwd=wt)
+             "--title", pr_title(data), "--body", body, cwd=wt)
     data["pr"] = int(url.rstrip("/").split("/")[-1])
     data["pr_url"] = url
 
@@ -735,8 +848,124 @@ def parse_qa(text):
     return {"verdict": m.group(1) if m else None, "criteria": criteria}
 
 
-def qa_problems(qa_text, spec_text):
-    """Why a qa.md can't move the job: it must match spec.md's criteria one for one, each with a box and evidence."""
+BULLET = re.compile(r"^(?P<indent>\s*)(?:[-*+]|\d+[.)])\s+(?P<text>.*)$")
+CHECKBOX = re.compile(r"^\[[ xX]\]\s+")
+
+
+def body_section(text, name):
+    """The text under `## <name>` up to the next `## ` heading (fenced blocks kept whole), or None."""
+    body = re.sub(r"^---\n.*?\n---\n", "", text or "", count=1, flags=re.S)
+    out, fence = None, False
+    for line in body.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        if not fence and re.match(r"^##\s", line):
+            if out is not None:
+                break
+            if re.match(rf"^##\s+{re.escape(name)}\s*$", line, re.I):
+                out = []
+            continue
+        if out is not None:
+            out.append(line)
+    return "\n".join(out) if out is not None else None
+
+
+def feature_subtasks(feature_text):
+    """A feature's sub-tasks, in order: its `subtasks:` list, else the top-level bullets under `## Done when` (each
+    with its indented lines and nested bullets). The same rule and the same order as portfolio-map, whose Jira
+    mirror numbers them <repo>/feature/<NNN>/subtask/<i> from 1."""
+    items, err = frontmatter_list(feature_text or "", "subtasks")
+    if items and not err:
+        return [x.strip() for x in items]
+    text = body_section(feature_text, "Done when")
+    if not text:
+        return []
+    out, base, fence = [], None, False
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence or not line.strip():
+            continue
+        m = BULLET.match(line)
+        indent = len(m.group("indent").expandtabs(4)) if m else None
+        if m and (base is None or indent <= base):
+            base = indent if base is None else base
+            out.append(CHECKBOX.sub("", m.group("text").strip(), count=1))
+        elif out:
+            out[-1] += " " + (m.group("text") if m else line).strip()
+    return [x for x in out if x]
+
+
+CRITERIA_REF = re.compile(r"\bcriteri(?:on|a)\s+((?:\d+)(?:\s*(?:,|and|&)\s*\d+)*)", re.I)
+
+
+def parse_feature_subtasks(text):
+    """qa.md's `## Feature sub-tasks` as [(i, done, line, [criterion numbers it names])], or None without the
+    section."""
+    m = re.search(r"^##\s+Feature sub-tasks\s*$(.*?)(?=^##\s|\Z)", text or "", re.M | re.S)
+    if not m:
+        return None
+    out = []
+    for line in m.group(1).splitlines():
+        item = re.match(r"^\s*(\d+)[.)]\s+(.*)$", line)
+        if not item:
+            continue
+        rest = item.group(2).strip()
+        box = QA_ITEM.match(rest)
+        refs = []
+        for ref in CRITERIA_REF.findall(rest.split("—", 1)[-1] if "—" in rest else rest):
+            refs += [int(n) for n in re.findall(r"\d+", ref)]
+        out.append((int(item.group(1)), bool(box) and box.group(1) in "xX", rest, refs))
+    return out
+
+
+def subtask_problems(qa_text, feature_subs, qa):
+    """Why qa.md's `## Feature sub-tasks` can't stand: one line per sub-task of the feature, in order, each with a
+    box and, after ` — `, the acceptance criteria that cover it; a ticked one names criteria that passed."""
+    if not feature_subs:
+        return []
+    items = parse_feature_subtasks(qa_text)
+    n = len(feature_subs)
+    if items is None:
+        return [f"no ## Feature sub-tasks section (the feature has {n} sub-task(s): one line each)"]
+    problems = []
+    nums = [i for i, _, _, _ in items]
+    if nums != list(range(1, n + 1)):
+        problems.append(f"## Feature sub-tasks lists {nums or 'nothing'}; the feature has sub-tasks 1 to {n}, "
+                        "one line each, in order")
+    passed = {c for c, ok, _ in qa["criteria"] if ok}
+    known = {c for c, _, _ in qa["criteria"]}
+    for i, done, line, refs in items:
+        box = QA_ITEM.match(line)
+        if not box:
+            problems.append(f"sub-task {i} has no [x] or [ ] box")
+            continue
+        if "—" not in box.group(2) and " - " not in box.group(2):
+            problems.append(f"sub-task {i} doesn't say which criteria cover it (`— criteria 1, 3`)")
+            continue
+        if done:
+            if not refs:
+                problems.append(f"sub-task {i} is [x] but names no criterion (`— criteria 1, 3`)")
+            elif unknown := sorted(set(refs) - known):
+                problems.append(f"sub-task {i} names criteria {', '.join(map(str, unknown))}, which spec.md "
+                                "doesn't have")
+            elif failed := sorted(set(refs) - passed):
+                problems.append(f"sub-task {i} is [x] but criteria {', '.join(map(str, failed))} are not")
+    return problems
+
+
+def subtasks_done(qa_text, total):
+    """1-based indices of the feature's sub-tasks a qa.md ticks, or None when it has no usable section."""
+    items = parse_feature_subtasks(qa_text)
+    if not total or items is None or [i for i, _, _, _ in items] != list(range(1, total + 1)):
+        return None
+    return [i for i, done, _, _ in items if done]
+
+
+def qa_problems(qa_text, spec_text, feature_subs=None):
+    """Why a qa.md can't move the job: it must match spec.md's criteria one for one, each with a box and evidence,
+    and, when the feature has sub-tasks, report each of them under ## Feature sub-tasks."""
     qa = parse_qa(qa_text)
     total = len(numbered(spec_text or "", "Acceptance criteria"))
     problems = []
@@ -757,7 +986,7 @@ def qa_problems(qa_text, spec_text):
         problems.append(f"QA: PASS, but criteria {', '.join(map(str, failed))} are not [x]")
     if qa["verdict"] == "FAIL" and qa["criteria"] and not failed:
         problems.append("QA: FAIL, but every criterion is [x]")
-    return problems
+    return problems + subtask_problems(qa_text, feature_subs, qa)
 
 
 def cmd_qa_done(job):
@@ -771,10 +1000,13 @@ def cmd_qa_done(job):
     if not report.exists():
         raise Refused(f"round-{n}/qa.md is missing")
     text = report.read_text()
-    problems = qa_problems(text, (d / "spec.md").read_text() if (d / "spec.md").exists() else "")
+    subs = feature_subtasks((d / "feature.md").read_text() if (d / "feature.md").exists() else "")
+    problems = qa_problems(text, (d / "spec.md").read_text() if (d / "spec.md").exists() else "", subs)
     if problems:
         raise Refused(f"round-{n}/qa.md: " + "; ".join(problems))
     qa = parse_qa(text)
+    if subs:
+        data["subtasks_done"] = subtasks_done(text, len(subs))
     failed = [c for c, ok, _ in qa["criteria"] if not ok]
     data["qa"] = qa["verdict"]
     if qa["verdict"] == "PASS":
@@ -788,7 +1020,8 @@ def cmd_qa_done(job):
             f"{cfg['max_rounds']} rounds.\n\n## For you\nRead round-{n}/qa.md and the worktree at {data['worktree']}.\n")
         move(data, "needs-human", "qa failed, rounds exhausted")
     done = len(qa["criteria"]) - len(failed)
-    print(f"{job}: round {n} qa {qa['verdict']} {done}/{len(qa['criteria'])} → {data['stage']}")
+    feat = f", feature sub-tasks {len(data['subtasks_done'])}/{len(subs)}" if subs else ""
+    print(f"{job}: round {n} qa {qa['verdict']} {done}/{len(qa['criteria'])}{feat} → {data['stage']}")
 
 
 def cmd_review_done(job):
@@ -956,6 +1189,8 @@ def cmd_prompt(job, role):
         line += " Mode: non-interactive."
     if role == "resolver" and data.get("resolving"):
         line += f" Resolve: {data['resolving']['mode']}."
+    if data.get("issue_key") and role in ("builder", "resolver", "insights"):
+        line += f" Issue: {data['issue_key']}."
     if role == "insights":
         mem = memory_cfg(load_config())
         line += (f" Memory: {MEMORY_DIR}/ in the worktree, budget {mem['budget_lines']} lines per file."
@@ -968,6 +1203,12 @@ def cmd_prompt(job, role):
     block = ""
     if role in ("intake", "builder"):
         block = write_checklist(jobs_dir() / job, data)
+    if role == "qa":
+        feature = jobs_dir() / job / "feature.md"
+        subs = feature_subtasks(feature.read_text() if feature.exists() else "")
+        if subs:
+            block = ("Feature sub-tasks (from feature.md, in this order; report each under `## Feature sub-tasks` "
+                     "in qa.md):\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(subs, start=1)))
     print(line + (f"\n\n{block}" if block else ""))
 
 
@@ -1516,7 +1757,7 @@ def cmd_insights_done(job):
         if commits:
             git(wt, "commit", "-q", "--amend", "--no-edit")  # the job's one memory commit, not pushed yet
         else:
-            git(wt, "commit", "-q", "-m", f"Count the docs/memory lessons {job} used")
+            git(wt, "commit", "-q", "-m", subject(data, f"Count the docs/memory lessons {job} used"))
     note = f"insights {verdict.lower()}" + (f"; {len(new)} new" if new else "") + \
         (f"; used: {', '.join(sorted(applied))}" if applied else "") + \
         (f"; pruned: {', '.join(dropped)}" if dropped else "")
@@ -1772,7 +2013,7 @@ def start_resolve(data, cfg, mode, return_to=None):
     if subprocess.run(["git", "merge-base", "--is-ancestor", base, head], cwd=wt).returncode == 0:
         return "up-to-date"
     r = subprocess.run(["git", "merge", "--no-ff", "--no-commit", "-m",
-                        f"Merge origin/{data['base']} into {data['branch']}", base],
+                        subject(data, f"Merge origin/{data['base']} into {data['branch']}"), base],
                        cwd=wt, capture_output=True, text=True)
     files = unmerged(wt)
     if not files:
@@ -2262,6 +2503,8 @@ def main(argv):
         return 2
     fn, n = cmds[argv[0]]
     args = argv[1:]
+    if argv[0] == "create" and len(args) in (3, 5):  # create <feature> [--issue-key KEY] [--issue-url URL]
+        n = len(args)
     if n is not None and len(args) != n:
         print(f"usage: factory.py {argv[0]} " + " ".join(["<arg>"] * n), file=sys.stderr)
         return 2

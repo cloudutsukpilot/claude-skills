@@ -105,6 +105,11 @@ QA has run or when it is off; it is `null` without a spec. `outcome` is `null`,
 `recommend`, `escalate` or `rejected`. `trace_url` is
 `$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID` on Actions, otherwise `null`.
 
+Since 0.10.0 the JSON may also carry three optional fields (the schema stays `factory-status/v1`; a reader that
+doesn't know them ignores them): `issue_key` (the Jira issue the job works, below) and, once QA has reported the
+feature's sub-tasks, `subtasks_done` (the 1-based indices of the feature's sub-tasks that the newest `qa.md` ticks)
+and `subtasks_total`. A reader must not take a missing `subtasks_done` as "none done".
+
 Publishing uses `gh api` (the `gh` login, or `GH_TOKEN`) and is best effort: a failure prints a warning
 and never fails the job. Turn it off with `"publish_status": false` in `.factory/config.json`;
 `factory.py publish <job>` publishes again by hand, and `FACTORY_PUBLISH_DRY_RUN=1` prints what would be
@@ -126,7 +131,22 @@ QA: FAIL
 2. [ ] The choice survives a reload — Playwright on :5144/settings: dark before reload, light after: round-2/qa-2.png
 ```
 
-`factory.py qa-done` refuses a report that skips a criterion or has a line without evidence. All `[x]` → the
+The feature's own **sub-tasks** (its `subtasks:` list, else its top-level `## Done when` bullets, the items a
+tracker such as portfolio-map's Jira mirror shows as Sub-tasks) are not the spec's criteria, so QA reports them too,
+in a section of their own, each with the criteria that cover it:
+
+```
+## Feature sub-tasks
+1. [x] The toggle is on /settings — criteria 2
+2. [ ] The choice survives a reload — criterion 3 (failed)
+```
+
+`factory.py prompt <job> qa` lists the sub-tasks in order. A sub-task is `[x]` only when it names at least one
+criterion and all of them passed; one the spec doesn't cover stays `[ ]` (it doesn't change the verdict). The ticked
+ones are published as `subtasks_done`.
+
+`factory.py qa-done` refuses a report that skips a criterion or has a line without evidence, or, when the feature
+has sub-tasks, one that leaves the section out, skips a sub-task, or ticks one without a passing criterion. All `[x]` → the
 reviewers; any `[ ]` → the builder, with the report as the next round's input (it counts against `max_rounds`,
 like a failed gate). `"qa": {"enabled": false}` in `.factory/config.json` keeps the old flow (gate → reviewers).
 
@@ -199,6 +219,27 @@ the matching are in [reference/memory-format.md](reference/memory-format.md).
 - A job recovery gave up on shows as `stalled at <step>` in `factory.py queue`; `/factory recover <job>` runs that
   step again once the cause is gone. CI runs use the same rules without asking anyone.
 
+### Jira issue keys
+
+When a job works a Jira issue (portfolio-map mirrors each feature to a Jira Task), its key goes where GitHub for
+Jira looks, so the issue's Development panel lists the branch, the commits and the PR without an API call:
+
+- the branch is `factory/NNN-KEY-slug` (`factory/014-PMAP-123-board-view`), which still matches `factory/NNN-*`;
+- every commit subject starts `KEY: `: the ones `factory.py` makes (the base merge for the resolver, the memory
+  count) and the ones the builder, the resolver and insights make (their prompt line says `Issue: KEY.`);
+- the PR title starts `KEY ` (`PMAP-123 Board view`), and the PR body links the issue when its URL is known (else
+  just the key), with the feature's sub-task keys when there are some;
+- the published status carries `issue_key`.
+
+The key comes from `factory.py create <feature> --issue-key KEY [--issue-url URL]` (`/factory run 014 --issue
+PMAP-123`), else from the environment: `FACTORY_ISSUE_KEY`, with `FACTORY_ISSUE_URL` (the issue's
+`https://<site>/browse/KEY` link), `FACTORY_ISSUE_SUBTASKS` (the sub-task keys in order, comma-separated) and
+`FACTORY_ISSUE_FEATURE` (a feature number: the key applies to that feature only). It is fixed when the job is
+created; a malformed key is ignored with a warning. No key is ever written to the repo. The homelab's
+`portfolio-tasks` runs look the key up in portfolio-map before the session starts (homelab-gitops
+`.github/actions/portfolio-tasks`), and when a job started before its feature reached Jira, portfolio-map adds the
+key to the PR title on its next sync.
+
 ### Unattended runs (CI)
 
 With `FACTORY_NON_INTERACTIVE=1`, `/factory run` never asks or waits: each agent's prompt says
@@ -218,7 +259,7 @@ intake's questions come while you can still answer them in the feature file. The
 | Memory format | `reference/memory-format.md`, `templates/memory/*.md` | `docs/memory/` files and entries, the budget, the checklist matching, the insights step |
 | Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
 | Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `memory`, `recovery` |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_memory.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo): `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_memory.py`, `tests/test_issue_keys.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md: `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
@@ -226,7 +267,8 @@ Per repo, at runtime:
   `build.md`, `round-N/checks.md`, `round-N/qa.md` and its screenshots, `round-N/review-<lens>.md`, any
   `round-N/timeout-<step>-k.md`, `checklist.md`, `insights.md` (and `insights-checks.md` when its commit was dropped), `decision.md`; after a conflict `resolve-context.md`, `resolve.md` (older ones
   `resolve-k.md`), any `resolve-checks-k.md`, and `decision-before-update.md` when an update failed).
-- Worktrees: `~/.cache/software-factory/worktrees/<repo>-<hash>/<job>/`, on branch `factory/<job>`.
+- Worktrees: `~/.cache/software-factory/worktrees/<repo>-<hash>/<job>/`, on branch `factory/<job>`
+  (`factory/NNN-KEY-slug` with a Jira issue key).
 - On GitHub, once the PR exists: the `factory` commit status and the status comment (above), which
   outlive the machine that ran the job.
 
@@ -279,7 +321,7 @@ permission mode):
 An unattended session should also deny `Bash(git push:*)` (the agents never push; `factory.py` pushes the
 job's branch from its own process, which the rules don't see). The homelab's `portfolio-tasks` workflow
 (homelab-gitops, ADR 0128) adds three more layers around the session: a `gh` wrapper that refuses merges,
-a pre-push hook that allows only `factory/<job>`, and a check after the run that fails it when the session
+a pre-push hook that allows only the job's branch, and a check after the run that fails it when the session
 log has any merge call, refused or not.
 
 ## Cost

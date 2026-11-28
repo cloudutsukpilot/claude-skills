@@ -12,7 +12,7 @@ docs/
 ```
 
 Number features in order (`001`, `002`, …) with a short kebab-case slug. The number and slug never
-change; the factory names the job, the branch (`factory/<number>-<slug>`) and the worktree after them.
+change; the factory names the job, the branch (`factory/<number>-<slug>`, or `factory/<number>-<KEY>-<slug>` when the job works a Jira issue) and the worktree after them.
 
 ## The file
 

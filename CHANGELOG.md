@@ -2,6 +2,25 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.10.0 — 2026-11-29
+
+- Jira issue keys. A job can work a Jira issue: `factory.py create <feature> --issue-key KEY [--issue-url URL]`,
+  or `FACTORY_ISSUE_KEY` (with `FACTORY_ISSUE_URL`, `FACTORY_ISSUE_SUBTASKS` and `FACTORY_ISSUE_FEATURE`, which
+  limits the key to one feature) in the environment. The key is kept in `job.json`; the branch is
+  `factory/NNN-KEY-slug` (still `factory/NNN-*`), the commits `factory.py` makes start `KEY: `, the builder,
+  resolver and insights agents get `Issue: KEY.` in their prompt line and start their commit subjects with it, the
+  PR title starts `KEY ` and the PR body links the issue (only the key when no URL is known) and its sub-task keys.
+  GitHub for Jira's Development panel then lists the branch, commits and PR. Without a key nothing changes.
+- Feature sub-tasks in QA. The feature's sub-tasks (its `subtasks:` list, else its top-level `## Done when`
+  bullets, by the same rule as portfolio-map) are listed in the QA prompt, and `qa.md` reports each under
+  `## Feature sub-tasks` (`1. [x] <sub-task> — criteria 1, 3`). `qa-done` refuses a report that leaves the section
+  out, skips a sub-task, or ticks one without naming criteria that passed; the sub-tasks don't change the verdict.
+- Status: `factory-status/v1` gains optional `issue_key`, `subtasks_done` (1-based indices of the feature's
+  sub-tasks the newest `qa.md` ticks) and `subtasks_total`. Additive: the schema name is unchanged. portfolio-map's
+  Jira sync closes those Sub-tasks.
+- Tests: `tests/test_issue_keys.py` (names with and without a key, the env and the flag, the PR title and body on a
+  real git repo with a stub `gh`, the sub-task parser, the qa.md section and its refusals, the status fields).
+
 ## software-factory 0.9.0 — 2026-11-29
 
 - Memory. Each repo keeps its jobs' lessons in `docs/memory/`: `gotchas.md`, `co-changes.md`, `patterns.md` and a
