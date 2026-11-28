@@ -756,6 +756,69 @@ def component_ids():
     return set(re.findall(r"^\s*-?\s*id:\s*[\"']?([\w.-]+)", m.group(1), re.M)) if m else set()
 
 
+PHASE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9.-]*$")
+AGENTS = ("claude", "copilot")  # `agent:` is reserved for the coding-tool choice; only these values are accepted
+
+
+def frontmatter_list(text, key):
+    """A list in the frontmatter, as (items, error); (None, None) when the key is absent.
+
+    Takes a block list (`key:` then `  - item` lines) or a flow list (`key: [a, b]`). Each item must be a
+    plain string: an unquoted `a: b` would be a mapping and `3` / `true` a number or boolean in YAML."""
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    lines = m.group(1).splitlines() if m else []
+    for i, line in enumerate(lines):
+        if not re.match(rf"{re.escape(key)}\s*:", line):
+            continue
+        rest = line.split(":", 1)[1].split(" #")[0].strip()
+        if rest.startswith("["):
+            if not rest.endswith("]"):
+                return None, f"{key}: the [ … ] list is not closed on its line"
+            raw = [x.strip() for x in rest[1:-1].split(",")] if rest[1:-1].strip() else []
+        elif rest:
+            return None, f"{key} must be a list of strings, not '{rest}'"
+        else:
+            raw = []
+            for nxt in lines[i + 1:]:
+                if not nxt.strip() or nxt.lstrip().startswith("#"):
+                    continue
+                if not nxt.startswith((" ", "-")):
+                    break
+                item = re.match(r"^\s*-(?:\s+(.*))?$", nxt)
+                if not item:
+                    return None, f"{key}: '{nxt.strip()}' is not a '- item' line"
+                raw.append((item.group(1) or "").strip())
+        items = []
+        for x in raw:
+            quoted = len(x) >= 2 and x[0] == x[-1] and x[0] in "\"'"
+            value = x[1:-1] if quoted else x.split(" #")[0].strip()
+            if not value.strip():
+                return None, f"{key}: an item is empty"
+            if not quoted and (re.match(r"^[^\s:]+:(\s|$)", value) or re.fullmatch(
+                    r"-?\d+(\.\d+)?|true|false|yes|no|null|~", value, re.I)):
+                return None, f"{key}: '{value}' is not a plain string (quote it)"
+            items.append(value)
+        return items, None
+    return None, None
+
+
+def plan_fields_problems(text, meta):
+    """`phase:`, `subtasks:` and the reserved `agent:` (reference/feature-format.md, Plans and phases)."""
+    problems = []
+    phase = meta.get("phase")
+    if "phase" in meta and not PHASE_RE.match(phase or ""):
+        problems.append(f"frontmatter: phase '{phase}' is not <plan slug>/<phase number> (for example plan/3)")
+    if "subtasks" in meta:
+        items, err = frontmatter_list(text, "subtasks")
+        if err:
+            problems.append(f"frontmatter: {err}")
+        elif not items:
+            problems.append("frontmatter: subtasks is empty (leave it out to use the Done when bullets)")
+    if "agent" in meta and meta["agent"] not in AGENTS:
+        problems.append(f"frontmatter: agent '{meta['agent']}' is not one of {', '.join(AGENTS)}")
+    return problems
+
+
 def feature_problems(text, cfg):
     meta = frontmatter(text)
     problems = []
@@ -777,6 +840,7 @@ def feature_problems(text, cfg):
         problems.append(f"component '{comp}' is not in docs/project.yaml (known: {', '.join(sorted(ids)) or 'none'})")
     if meta.get("priority") and not str(meta["priority"]).isdigit():
         problems.append(f"frontmatter: priority '{meta['priority']}' is not a whole number")
+    problems += plan_fields_problems(text, meta)
     return problems
 
 

@@ -21,6 +21,7 @@ change; the factory names the job, the branch (`factory/<number>-<slug>`) and th
 title: Show reading time on blog posts
 status: ready
 plan: docs/plans/blog-ux.md
+phase: blog-ux/2
 priority: 2
 ---
 
@@ -45,6 +46,13 @@ Optional. Pointers: files, earlier PRs, constraints, things not to touch.
 | `priority` | no | Integer; lower runs first. Without it, the number decides. |
 | `component` | no | The component id in `docs/project.yaml` (portfolio-map's manifest) this feature belongs to. `/factory check` refuses an id that isn't there. |
 | `plugins` | no | Extra Claude Code plugins a CI run loads for this feature, as a list (`[interactive-diagrams]`). The CI workflow loads only plugins its profile allows. |
+| `phase` | no | The plan phase this feature delivers, as `<plan slug>/<phase number>`: `plan/11`, `blog-ux/2`. See *Plans, phases and sub-tasks*. |
+| `subtasks` | no | The feature's sub-tasks, as a list of strings. Without it, the bullets under `## Done when` are the sub-tasks. |
+| `agent` | no | **Reserved** for the coding tool that works this feature (`claude` or `copilot`). Accepted with those values; nothing uses it yet. |
+
+A `## Work log` section is **reserved**: a later version writes a summary there of each terminal session
+on the feature (the request, what changed, the steps and their results). The factory ignores it, and so do
+its checks.
 
 Only `## What` is required in the body. Write it like an issue: the factory's intake reads it, may
 narrow it to a first slice that fits one pull request, and asks when only you can decide something.
@@ -65,6 +73,40 @@ now, while you can answer them in the file.
 
 While a job runs, its state (intake, building, waiting for you) lives in the job, not in this file:
 `/factory status` shows it. The factory never edits a feature file on the base branch.
+
+## Plans, phases and sub-tasks
+
+A repo's plans are Markdown files: `docs/plan.md`, and any others that `docs/project.yaml` lists under
+`plans:` (portfolio-map's manifest). Each phase of a plan is a row of the first table under its
+`## Progress` heading, and its id is **`<plan slug>/<number>`**:
+
+- the slug is the plan file's name without `.md` (`plan` for `docs/plan.md`, `blog-ux` for
+  `docs/plans/blog-ux.md`);
+- the number is the one the row's first column starts with (`13. Owner identity` → `13`; `[001 Argo CD](…)` →
+  `1`; `Phase 3: …` → `3`; `2b …` → `2b`), or the `#` column when the table has one. Rows that share a number are
+  one phase.
+
+A `## Phases` or `## Steps` table with the same numbers adds each phase's description (its sub-topics) and
+**Done when**.
+
+```markdown
+---
+title: Phase ids in the parser
+status: draft
+phase: plan/14
+subtasks:
+  - Parse the Progress table
+  - "Ids: stable across syncs"
+---
+```
+
+`subtasks:` is a YAML list of plain strings (quote one that has a colon or is only a number). Leave it out
+and the top-level bullets under `## Done when` are the sub-tasks, in order. Trackers that mirror the plan
+(portfolio-map's Jira sync) use the ids `<repo>/phase/<plan slug>/<n>`, `<repo>/feature/<NNN>` and
+`<repo>/feature/<NNN>/subtask/<i>`, so a sub-task's id is its position in the list.
+
+`/factory check` checks the shape of `phase:`, `subtasks:` and `agent:`. It doesn't check that the phase
+exists in the plan: portfolio-map does that, and shows a feature whose phase is unknown under *Unassigned*.
 
 ## Linking from a plan
 

@@ -51,6 +51,7 @@ What differs from it:
 | 3. Onboard the other platform repos (GitOps, services, portal, IaC) with their checks and lenses | Planned | — | After the pilot |
 | 4. Extras: dashboard page, cost per job, features that span repos | Planned | — | Only if the pilot shows a need |
 | 5. Job status on the PR (`factory` commit status + `factory-status/v1` comment), for portfolio-map's board (its plan `auto-claude-features.md`, phase 1) | In progress (2026-11-29) | software-factory 0.4.0 PR | Merge and tag `software-factory-v0.4.0`; then move the plugin ref the homelab runners load (homelab-gitops) so CI jobs publish. Tested live on a throwaway draft PR (closed, branch deleted) |
+| 6. Plan fields in the feature format: `phase:`, `subtasks:`, reserved `agent:` and `## Work log` (portfolio-map's plan `auto-claude-features.md`, phase 14) | In review (2026-11-29) | software-factory 0.5.0 PR (pairs with portfolio-map feature 016) | Merge and tag `software-factory-v0.5.0`; the runners can stay on 0.4.0 until a feature uses the fields with `/factory check` in CI |
 
 ### Waiting on the owner
 

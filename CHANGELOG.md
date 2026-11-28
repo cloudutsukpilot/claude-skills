@@ -2,6 +2,21 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.5.0 — 2026-11-29
+
+- Plans, phases and sub-tasks in the feature format (`reference/feature-format.md`): an optional `phase:`
+  names the plan phase a feature delivers, as `<plan slug>/<phase number>` (`plan/11`, `blog-ux/2`: the plan
+  file's stem and the number its Progress row starts with), and an optional `subtasks:` lists the feature's
+  sub-tasks as plain strings; without it, the `## Done when` bullets are the sub-tasks. portfolio-map's Plan
+  view and its Jira sync read them (repo = Epic, phase = Story, feature = Task, sub-task = Sub-task), with the
+  ids `<repo>/phase/<plan slug>/<n>`, `<repo>/feature/<NNN>` and `<repo>/feature/<NNN>/subtask/<i>`.
+- Reserved for later: `agent:` (`claude` or `copilot`, the coding tool for the feature) and a `## Work log`
+  section (terminal session summaries). Both are accepted and unused.
+- `/factory check` (`feature_problems`) checks the shape of `phase:`, that `subtasks:` is a non-empty list of
+  plain strings (block or `[a, b]` form; an unquoted `a: b`, number or boolean is refused), and that `agent:`
+  is `claude` or `copilot`. Tests: `plugins/software-factory/tests/test_feature_format.py`.
+- The feature template and the plans README mention `phase:` and `subtasks:`.
+
 ## software-factory 0.4.0 — 2026-11-29
 
 - Job status on the pull request. Once a job has a PR, every stage change (and finish, feedback and reject)

@@ -1,6 +1,8 @@
 ---
 title: <one line>
 status: draft
+# phase: plan/3              optional: the plan phase it delivers (<plan file stem>/<phase number>)
+# subtasks: [first, second]  optional: else the Done when bullets are the sub-tasks
 ---
 
 ## What
