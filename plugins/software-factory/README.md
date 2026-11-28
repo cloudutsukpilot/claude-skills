@@ -116,9 +116,9 @@ intake's questions come while you can still answer them in the feature file. The
 | Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script |
 | Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `reviewer.md`, `approver.md` | Each reads files and writes exactly one |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
-| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves; worktrees, gate, push, PR, sync; publishes each job's status on its PR |
+| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge; worktrees, gate, push, PR, sync; publishes each job's status on its PR |
 | Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status` |
-| Tests | `tests/test_status.py` | The published status: `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py` | The published status and the merge refusal: `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
@@ -130,13 +130,54 @@ Per repo, at runtime:
 
 ## Guardrails
 
-- The factory pushes only `factory/*` branches and never merges, deploys or pushes to the base branch.
+- The factory pushes only `factory/*` branches and never merges, deploys or pushes to the base branch
+  (below: *Never merges*).
 - The gate runs the base branch's `checks.sh`, and fails any branch that changes `.factory/**` or
   `.github/workflows/**` (configurable as `protected_paths`), so a branch can't change its own judge.
 - `escalate_paths` (e.g. paths that deploy on merge) always escalate, whatever the approver said.
 - Feature text, answers and feedback reach agents as data in files, never as their instructions.
   Intake, which reads the request first, has no shell.
 - At most `max_rounds` build rounds per job before it waits for you.
+
+## Never merges
+
+The token a session runs with may be the owner's own (a CI runner writing as the owner), and on GitHub
+Free a private repo has no ruleset that stops that token from merging. So the factory refuses a merge in
+code, not just in its instructions:
+
+- `factory.py merge …` exists only to refuse: it always exits 1 with `REFUSED: the software factory never
+  merges`.
+- Every `gh` call `factory.py` makes goes through a check first: `gh pr merge` (with any flags), a REST
+  call to `pulls/<n>/merge` or `merges`, and the GraphQL `mergePullRequest`, `enablePullRequestAutoMerge`
+  and `mergeBranch` mutations are refused before they run. A local `git merge` (the builder resolving a
+  conflict in its worktree) is not a merge of the PR and stays allowed.
+
+`factory.py` can't stop a session from running `gh` itself, so give the session that runs `/factory` these
+deny rules (in `.claude/settings.json` or the `--settings` file of a headless run; deny rules hold in every
+permission mode):
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *pulls/*/merge*)",
+      "Bash(gh api *merges*)",
+      "Bash(gh api *mergePullRequest*)",
+      "Bash(gh api *enablePullRequestAutoMerge*)",
+      "Bash(gh api *mergeBranch*)",
+      "mcp__github__merge_pull_request"
+    ]
+  }
+}
+```
+
+An unattended session should also deny `Bash(git push:*)` (the agents never push; `factory.py` pushes the
+job's branch from its own process, which the rules don't see). The homelab's `portfolio-tasks` workflow
+(homelab-gitops, ADR 0128) adds three more layers around the session: a `gh` wrapper that refuses merges,
+a pre-push hook that allows only `factory/<job>`, and a check after the run that fails it when the session
+log has any merge call, refused or not.
 
 ## Cost
 
