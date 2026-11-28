@@ -118,7 +118,8 @@ opened or merged (a file path on the branch), or for a feature on the base branc
 
 1. `factory.py check <feature>`. It checks the fixed rules (frontmatter, `status: ready`, non-empty
    **What**, **Why** and **Done when**, a `component:` that exists in `docs/project.yaml`, the shape of
-   `phase:`, `subtasks:` and `agent:` when present, the repo set up for the factory) and prints `problems:`, a `folder:` and a `prompt:` line. If it lists problems,
+   `phase:`, `subtasks:` and `agent:` when present, the repo set up for the factory) and prints `problems:`, an
+   `agent:` line (the coding tool and where it comes from), a `folder:` and a `prompt:` line. If it lists problems,
    report them and stop.
 2. Spawn intake with the `prompt:` line followed by `Check this feature.` It writes `intake.md` in that
    folder; no job is created.
@@ -136,6 +137,11 @@ opened or merged (a file path on the branch), or for a feature on the base branc
    is already built: the commit and PR that *added the feature file* carry the feature's title too, and
    they changed nothing but `docs/features/`. Deciding whether it already exists is intake's job (it reads
    the code and can REJECT); yours is to run it.
+   **A row that ends `agent copilot`** is a job (or feature) whose coding tool is GitHub Copilot CLI (README,
+   "Coding tool"). Don't spawn agents for it: create the job if it is `new`, then run `factory.py drive <job>` with
+   Bash in the background (timeout 600000; run it again while the job is still moving when it returns) and report
+   its last line. It counts against `concurrency` like any other job. Never run a copilot job's steps as subagents,
+   and never drive a claude job with `drive`.
 2. With `<feature>` given, work only on that one (`factory.py create <feature>` if it has no job). When the user
    names the feature's Jira issue (`/factory run 014 --issue PMAP-12`), create it with
    `factory.py create <feature> --issue-key PMAP-12`; in CI the key arrives as `FACTORY_ISSUE_KEY` and `create`
@@ -202,6 +208,10 @@ feature file's status to `rejected` (or back to `draft`) on the base branch so i
 local branches go.
 
 ## 3. Driving one job, by stage
+
+This section is for jobs whose coding tool is `claude` (`factory.py status <job>` shows `"agent"`). For a
+`copilot` job, `factory.py drive <job>` does all of it by script (the same steps, lines and done commands; the
+reviewers one after another), so you only start it and report.
 
 After every step, check the script's output. A line starting `REFUSED:` means the agent's file
 doesn't justify the move: re-run that agent once with the refusal quoted; if it is refused again, stop

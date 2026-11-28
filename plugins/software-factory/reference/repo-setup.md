@@ -61,6 +61,8 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `memory.enabled` | `true` | After the reviews pass, the insights step records the job's lessons in `docs/memory/` (one commit on its branch), and intake and the builder get a "Before you start" checklist from it (memory-format.md). `false` turns both off. |
 | `memory.budget_lines` | `120` | Lines each memory file may have; over it, the least used and oldest entries are dropped. |
 | `memory.checklist_max` | `8` | Most entries a "Before you start" checklist lists. |
+| `copilot.models` | `{}` | For jobs whose coding tool is GitHub Copilot CLI: the job's model names (`opus`, `sonnet`) mapped to Copilot model ids, passed as `--model`. Empty keeps Copilot's default model. |
+| `copilot.step_timeout_minutes` | `60` | A copilot step without a recovery timeout (intake, spec, reviewers, insights, approver) is stopped after this and retried. |
 | `recovery.retries` | `3` | Retries of a failed agent step (rate limit, API or connection error, no output file) before the job goes to `needs-human`. |
 | `recovery.backoff_minutes` | `[1, 5, 15]` | Wait before retry 1, 2, 3, …; the last value repeats. |
 | `recovery.build_timeout_minutes` | `60` | A builder still running after this is stopped and started once more with its last state; a second timeout goes to `needs-human`. |

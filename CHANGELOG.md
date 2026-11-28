@@ -2,6 +2,33 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.11.0 — 2026-11-29
+
+- Coding tool per feature: `claude` (Claude Code, the default) or `copilot` (GitHub Copilot CLI). `agent:` in a
+  feature's front matter is live: the feature's `agent:`, else its phase's in `docs/project.yaml`
+  (`phases: {<plan>/<n>: {agent: …}}`), else the project's `agent:`, else `FACTORY_DEFAULT_AGENT` or `claude`.
+  `factory.py agent-for <feature>` prints the tool and where it comes from; `create` records it in `job.json`
+  (`agent`, `agent_source`); `queue` marks copilot rows `agent copilot`; `check` prints an `agent:` line.
+- A copilot job is driven by `factory.py drive <job>`: the stages, step lines, done commands, refusals, retries
+  and timeouts of SKILL.md section 3, by script, with every agent step run by `factory.py run-step <job> <step>
+  --tool copilot`: `agents/<role>.md` rendered as a Copilot CLI custom agent in `$COPILOT_HOME/agents/`
+  (`factory.py copilot-agents`), one `copilot -p` per step with `--no-ask-user`, `--allow-all-tools` and the deny
+  rules as `--deny-tool` patterns, `--secret-env-vars` for the tokens, `--add-dir` limited to the plugin, the repo,
+  the job folder and the worktree, and the JSONL log and transcript in `.factory/jobs/<job>/copilot/`. Around each
+  step: a `gh` shim that refuses merges, git config that sends the step's pushes nowhere, a merge scan of the log,
+  and a check for Copilot `Co-authored-by` trailers; a merge call or a trailer stops the job at `needs-human`.
+  `factory.py copilot-check` (and `drive`/`run-step` first) needs the CLI, `COPILOT_GITHUB_TOKEN` in a
+  non-interactive run (no fallback to Claude Code) and `"includeCoAuthoredBy": false`. The reviewers of a round run
+  one after another under Copilot. The Claude Code path is unchanged.
+- Config: `copilot.models` (the job's model names mapped to Copilot model ids; empty keeps Copilot's default) and
+  `copilot.step_timeout_minutes` (60).
+- `reference/copilot-cli.md`: what the copilot path relies on, with sources (headless login: a user-owned
+  fine-grained token with the Copilot Requests permission, so not the org-owned owner token).
+- Tests: `tests/test_coding_tool.py` (resolution order and the `phases:` forms, the rendered agents and their tools,
+  the command line and deny rules, merge calls in a log, the trailer setting, and `drive` on real git repos with a
+  stub `copilot` and `gh`: intake to `recommended`, a failed step retried, a merge call stopped, no token refused
+  before anything runs, a claude job not driven).
+
 ## software-factory 0.10.0 — 2026-11-29
 
 - Jira issue keys. A job can work a Jira issue: `factory.py create <feature> --issue-key KEY [--issue-url URL]`,
