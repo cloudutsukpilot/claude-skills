@@ -84,6 +84,16 @@ factory refuses to start a copilot step until it is off, and stops a job whose s
 - The homelab runners download the release asset for the pinned version and check its sum
   (homelab-gitops `profiles.yaml` `copilot_cli`), as they do for the default coding CLI.
 
+## A command allowlist instead of --allow-all-tools
+
+`copilot help permissions` (1.0.112): `--allow-tool='shell(npm:*)'` allows every `npm` command (the `:*` stem form:
+`shell(git:*)` matches `git push`, not `gitea`), `write` allows file edits, `read` file reads, and a deny rule wins
+over every allow. For git, gh, npm, pnpm, yarn, cargo, go, pip, mvn, gradle, dotnet "and similar tools" only the
+first subcommand is part of the name, so an allow rule can't be narrower than `shell(<tool> <subcommand>)`. When
+`FACTORY_COPILOT_ALLOW_TOOLS` names a file of such patterns, `copilot_argv` passes one `--allow-tool` per line in
+place of `--allow-all-tools`; a non-interactive run denies whatever no rule allows. The homelab runners render that
+file from the repo's type (homelab-gitops `portfolio-tasks` `profiles.yaml` `command_allowlist`).
+
 ## Not documented, so not relied on
 
 - The JSONL event names of `--output-format json`. The factory's merge check reads every `command` string and every

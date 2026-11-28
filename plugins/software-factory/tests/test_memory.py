@@ -20,6 +20,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from stubs import install_clean_gitleaks
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "factory.py"
 PLUGIN = SCRIPT.parents[1]
 spec = importlib.util.spec_from_file_location("factory", SCRIPT)
@@ -274,6 +276,7 @@ class Repos(unittest.TestCase):
         (t / "bin").mkdir()
         (t / "bin" / "gh").write_text(self.GH)
         (t / "bin" / "gh").chmod(0o755)
+        install_clean_gitleaks(t / "bin")
         self.gh_log = t / "gh.log"
         self.gh_log.write_text("")
         env = {"PATH": f"{t / 'bin'}:{os.environ['PATH']}", "GH_LOG": str(self.gh_log),
