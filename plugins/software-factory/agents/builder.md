@@ -58,6 +58,8 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
 
 - Short one-line messages in the style of `git log --oneline`, one commit per distinct piece of work,
   no attribution lines.
+- When your prompt line has `Issue: <KEY>` (the job works a Jira issue), start every commit subject with
+  `<KEY>: `, for example `PMAP-12: Add the board filter`, so the issue's Development panel lists the commit.
 - Stage explicit paths, never `git add -A`. Leave the worktree clean: `git status --porcelain` empty.
 
 ## Write build.md

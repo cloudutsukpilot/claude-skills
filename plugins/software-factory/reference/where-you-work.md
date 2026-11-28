@@ -1,7 +1,8 @@
 # Where every factory agent works
 
 Your prompt opens with one line of absolute paths: `Plugin`, `Repo` (the main checkout), `Job folder`,
-`Worktree`, `Branch`, `Base`, and for some roles `Port` and `Round`.
+`Worktree`, `Branch`, `Base`, and for some roles `Port` and `Round`. When the job works a tracker issue, the
+builder, resolver and insights lines also have `Issue: <KEY>`: every commit subject you make starts `<KEY>: `.
 
 - **The worktree** is a checkout of the job's branch outside the main checkout. All code is read, run
   and changed there. The shell may return to another directory after each command, so start every

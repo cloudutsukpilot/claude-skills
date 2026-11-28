@@ -355,7 +355,8 @@ class Repos(unittest.TestCase):
         n = self.job(job)["round"]
         rd = self.folder(job) / f"round-{n}"
         (rd / "qa.md").write_text("QA: PASS\n\n## Summary\n- ok\n\n## Acceptance criteria\n"
-                                  "1. [x] `npm test` passes — exit 0\n")
+                                  "1. [x] `npm test` passes — exit 0\n\n## Feature sub-tasks\n"
+                                  "1. [x] `npm test` passes — criterion 1\n")
         self.ok("qa-done", job)
         (rd / "review-code.md").write_text("VERDICT: PASS\n\n## Summary\n- ok\n")
 

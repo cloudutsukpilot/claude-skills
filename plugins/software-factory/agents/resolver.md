@@ -59,7 +59,8 @@ undoes merges itself, and refuses a branch whose merge commit isn't the one it s
 
 Run `bash <Repo>/.factory/checks.sh` from the worktree (set `FACTORY_CHANGED` to a file listing the
 branch's changed paths if it uses it). It must pass. If it fails because of the merge, fix it in a new
-commit on top of the merge commit and list the fix under `## Beyond the conflicts`. Run the tests that
+commit on top of the merge commit and list the fix under `## Beyond the conflicts`. When your prompt line has
+`Issue: <KEY>`, start that commit's subject with `<KEY>: ` (the merge commit's message already does). Run the tests that
 cover the conflicted code, too, when the checks don't.
 
 ## Write resolve.md
