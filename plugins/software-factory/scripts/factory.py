@@ -23,6 +23,7 @@ Usage:
   factory.py check <feature>            is a feature ready to run unattended? fixed rules, then the folder and
                                         prompt line for intake's preflight (a file path, or a feature on the base)
   factory.py publish <job>              publish the job's status on its PR again (done on every move anyway)
+  factory.py merge ...                  refused, always: the factory never merges; the user merges the PR
 
 <job> is a job id (004-dark-mode) or its number (4).
 
@@ -33,6 +34,10 @@ Once a job has a PR, every move publishes its status there (config `publish_stat
 status `factory` on the PR head and one PR comment, edited in place, with a `factory-status/v1` JSON block.
 Publishing is best effort: a failure prints a warning and never fails the job. FACTORY_PUBLISH_DRY_RUN=1
 prints what would be sent instead of sending it.
+
+The factory never merges. `factory.py merge` and every gh call this script would make that merges a pull request
+or a branch (`gh pr merge`, a REST `.../merge` or `merges` call, the GraphQL merge and auto-merge mutations) are
+refused before they run, whatever token gh has: the session's token may be the owner's own, which can merge.
 """
 
 import fcntl
@@ -79,9 +84,31 @@ class Refused(Exception):
     pass
 
 
+# Merge calls the factory refuses (never_merge): REST merge endpoints and GraphQL merge mutations.
+MERGE_API = re.compile(r"(pulls/\d+/merge\b|/merges(\b|$)|mergePullRequest|enablePullRequestAutoMerge|mergeBranch)",
+                       re.I)
+NEVER_MERGE = "the software factory never merges: the user reads the pull request and merges it"
+
+
+def merge_call(args):
+    """True when a gh command line (without the leading `gh`) would merge a pull request or a branch."""
+    args = [str(a) for a in args]
+    if any(a == "pr" and b == "merge" for a, b in zip(args, args[1:])):
+        return True
+    return "api" in args and any(MERGE_API.search(a) for a in args)
+
+
+def never_merge(args):
+    """Refuse a gh call that merges, before it runs."""
+    args = [str(a) for a in args]
+    if args and os.path.basename(args[0]) == "gh" and merge_call(args[1:]):
+        raise Refused(f"{NEVER_MERGE} (refused: {' '.join(args)[:200]})")
+
+
 # ---------------------------------------------------------------- helpers
 
 def sh(*args, cwd=None, check=True, input=None):
+    never_merge(args)
     r = subprocess.run(args, cwd=cwd, capture_output=True, text=True,
                        **({"input": input} if input is not None else {"stdin": subprocess.DEVNULL}))
     if check and r.returncode != 0:
@@ -287,6 +314,7 @@ def find_status_comment(comments):
 
 
 def gh_api(*args, body=None):
+    never_merge(("gh", "api", *args))
     r = subprocess.run(["gh", "api", *args, *(["--input", "-"] if body is not None else [])], cwd=REPO,
                        capture_output=True, text=True, timeout=60,
                        **({"input": json.dumps(body)} if body is not None else {"stdin": subprocess.DEVNULL}))
@@ -822,6 +850,11 @@ def cmd_check(feature):
         raise Refused("fix the problems above, then check again")
 
 
+def cmd_merge(*_args):
+    raise Refused(f"{NEVER_MERGE}. `factory.py merge` exists only to say so; there is no way to merge through "
+                  "the factory. See the README's \"Never merges\" for the deny rules a session should have.")
+
+
 def main(argv):
     cmds = {
         "init-check": (cmd_init_check, 0), "queue": (cmd_queue, 0), "create": (cmd_create, 1),
@@ -829,6 +862,7 @@ def main(argv):
         "finish": (cmd_finish, 1), "feedback": (cmd_feedback, 1), "answer": (cmd_answer, 1),
         "reject": (cmd_reject, 1), "sync": (cmd_sync, 0), "status": (cmd_status, None),
         "prompt": (cmd_prompt, 2), "check": (cmd_check, 1), "publish": (cmd_publish, 1),
+        "merge": (cmd_merge, None),
     }
     if not argv or argv[0] not in cmds:
         print(__doc__)
