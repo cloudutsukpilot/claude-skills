@@ -27,6 +27,10 @@
   "protected_paths": [".factory/**", ".github/workflows/**"],
   "escalate_paths": [],
   "publish_status": true,
+  "gate": {
+    "secret_scan": true,
+    "gitleaks_bin": "gitleaks"
+  },
   "qa": {
     "enabled": true,
     "ui": "auto",

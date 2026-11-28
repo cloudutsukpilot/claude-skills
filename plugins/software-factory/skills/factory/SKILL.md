@@ -92,11 +92,18 @@ you need it to report or decide.
 
 Set the current repo up (`reference/repo-setup.md`):
 
-1. `factory.py init-check` lists what is missing.
-2. Create `.factory/.gitignore` (from `$PLUGIN/templates/gitignore`), `.factory/checks.sh` (from
-   `templates/checks.sh`, then replace its placeholder with the repo's real checks: read AGENTS.md /
-   CLAUDE.md, the Makefile, `package.json`, `pyproject.toml` and `.github/workflows/` and use what CI
-   runs that can run locally), `docs/features/README.md` (from `templates/features-README.md`) and
+1. `factory.py init-check` lists what is missing (gitleaks too, for the gate's secret scan).
+2. Propose the checks: `factory.py init --propose-checks` reads `.github/workflows/*.yml` and writes
+   `.factory/checks.sh` (or `.factory/checks.proposed.sh` when the repo already has its own checks.sh) with the
+   lint, test and build commands CI runs on pull requests. Each block names the workflow, job and step it came
+   from; the ones it was unsure of are commented out with the reason, and the steps it left out (secrets,
+   services, deploys, network-only) are listed at the end. `package.json` scripts, `pyproject.toml` tools, the
+   Makefile, Taskfile and `go.mod` fill in when CI has nothing, and are offered commented out otherwise.
+   **Show the user the file and ask them to confirm it**: go through the commented-out blocks with them
+   (uncomment, edit or delete each), and add what AGENTS.md / CLAUDE.md says the checks are. Don't commit it
+   until they have; a `checks.proposed.sh` is merged into `checks.sh` with them and then deleted. Then create
+   `.factory/.gitignore` (from `$PLUGIN/templates/gitignore`),
+   `docs/features/README.md` (from `templates/features-README.md`) and
    `docs/plans/README.md` (from `templates/plans-README.md`), so every repo keeps its plans in the same folder.
    If the repo already has a plan elsewhere (often a single `docs/plan.md`), leave it where it is and add a line
    to `docs/plans/README.md` that links it (`Older plan: [docs/plan.md](../plan.md)`); new plans go in
@@ -256,9 +263,15 @@ the job and tell the user.
   findings not `- S-1 [gap] …`) follows the rule above.
 - **build**: spawn builder (first round, or later with the reason). Then read the first line of
   `build.md`: `STATUS: READY` → `factory.py advance <job> gate` (pushes and opens the draft PR; refused when
-  build.md doesn't answer every item of `checklist.md` under `## Before you start`);
+  build.md doesn't answer every item of `checklist.md` under `## Before you start`, and when the commits it would
+  push add a secret: then nothing is pushed, and you spawn the builder again with `Reason: the secret scan refused
+  the push; see secret-scan.md.`. A refusal that says gitleaks is not installed goes to the user: they install it
+  or set `gate.secret_scan` to false);
   `STATUS: BLOCKED` → `factory.py advance <job> needs-human` and quote the `## Blocked` section to the user.
-- **gate**: `factory.py gate <job>`. It runs the checks and moves the job to `qa` (or straight to `review` when
+- **gate**: `factory.py gate <job>`. It runs the checks, then the secret scan (gitleaks on the commits the branch
+  adds; a finding fails the gate with a redacted table in `checks.md`, a secret already pushed but gone from the
+  branch goes to `needs-human` for the owner to rotate, and a job that changed the scan's allowlist gets the
+  security reviewer and is always escalated), and moves the job to `qa` (or straight to `review` when
   the repo sets `qa.enabled` to false), back to `build` (spawn the builder with `Reason: gate failed in
   round-N`) or to `needs-human`. When the branch conflicts with its base it moves the job to `resolve` instead,
   before any check runs and without using a round (`resolve.enabled` false keeps the plain gate failure).

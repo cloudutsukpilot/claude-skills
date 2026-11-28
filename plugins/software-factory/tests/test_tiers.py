@@ -20,6 +20,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from stubs import install_clean_gitleaks
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "factory.py"
 spec = importlib.util.spec_from_file_location("factory", SCRIPT)
 factory = importlib.util.module_from_spec(spec)
@@ -300,6 +302,7 @@ class Repo(unittest.TestCase):
         for name, text in (("gh", GH_STUB), ("copilot", COPILOT_STUB)):
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
+        install_clean_gitleaks(bin_dir)
         self.gh_log, self.stub_log = t / "gh.log", t / "copilot.log"
         self.gh_log.write_text("")
         home = t / "copilot-home"

@@ -35,6 +35,9 @@ RECOMMEND only if all of these hold:
 ESCALATE if any fails, or if the change:
 
 - touches auth, permissions, secrets, or who can reach what;
+- changes the secret scan's allowlist (`.gitleaks.toml`, `.gitleaksignore`, a `gitleaks:allow` comment: the round's
+  `checks.md` has `## Secret allowlist changed by this job`). Always ESCALATE this, and say what each entry hides;
+  `factory.py finish` escalates it even if you don't;
 - changes deploy, CI or hosting config, or anything that deploys when merged (any `escalate_paths`);
 - migrates data or a schema, deletes or recreates infrastructure, or adds a dependency;
 - rests on an Assumption in the spec that is really the user's product decision;

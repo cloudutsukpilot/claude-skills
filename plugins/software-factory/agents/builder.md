@@ -27,6 +27,13 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
    - `round-<N-1>/checks.md` with `GATE: FAIL`: fix what failed (`checks.log` next to it has detail).
      If it says the branch conflicts with the base (the repo turned the resolver off, or the base kept
      moving), `git merge <Base>` and resolve keeping both sides' intent.
+   - `<job folder>/secret-scan.md` (the push was refused) or a `## Secret scan` table in `round-<N-1>/checks.md`:
+     gitleaks found a secret in what you committed. Remove it from the code: read the value from the environment or
+     the repo's secret store, and use an obvious placeholder in examples and tests (build a test key at runtime,
+     never as a literal). Never add it to `.gitleaks.toml` or `.gitleaksignore`, and never add a `gitleaks:allow`
+     comment: an allowlist you add goes to the owner, and the scan ignores it anyway. When secret-scan.md says the
+     commits aren't pushed yet, rewrite them so no commit holds the secret (`git reset --soft <the commit it
+     names>`, then commit again).
    - `round-<N-1>/qa.md` with `QA: FAIL`: the QA step exercised the acceptance criteria and the
      unchecked ones failed. Its `## Failures` section says what it ran and what happened: reproduce
      each, fix the code (not the criterion), and check it again the same way.
@@ -47,6 +54,8 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
   requirement says.
 - Never change `.factory/`, CI workflows, or tests in a way that weakens them to pass. The gate fails
   any change under the repo's protected paths.
+- Never commit a secret (a token, key, password or connection string), not even a test one: the gate scans every
+  commit the branch adds with gitleaks, and the factory refuses to push one that has a secret.
 
 ## Check
 

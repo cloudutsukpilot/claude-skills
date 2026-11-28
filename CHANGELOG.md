@@ -2,6 +2,38 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.14.0 — 2026-11-29
+
+- Secret scan with gitleaks (config `gate.secret_scan`, default `true`; `gate.gitleaks_bin`, default `gitleaks`).
+  `advance <job> gate` scans the commits it is about to push and refuses the push when one adds a secret: nothing is
+  sent, and `secret-scan.md` tells the builder to remove it and rewrite those unpushed commits. `gate` scans every
+  commit the branch adds after the repo's checks (`origin/<base>..HEAD`, added lines only): a secret still in the
+  branch fails the gate, one only in pushed history goes to `needs-human` (rotate it; the factory never rewrites
+  pushed history). `insights-done` scans its docs/memory commit and drops it on a finding.
+- The scan can't be silenced by the branch: gitleaks runs on the repository's git folder with the base branch's
+  `.gitleaks.toml` (gitleaks' defaults without one) and `.gitleaksignore`, `--ignore-gitleaks-allow` and `--redact`.
+  The `## Secret scan` table in `checks.md` names rule, file, line and commit, never the secret.
+- A job that changes `.gitleaks.toml` or `.gitleaksignore`, or adds a `gitleaks:allow` comment, gets the security
+  reviewer whatever intake flagged, and `finish` turns the approver's RECOMMEND into ESCALATE. The builder, the
+  security lens and the approver say so: remove a secret, never allowlist it.
+- Without gitleaks the push and the gate fail with a clear message (install it, or turn the scan off); `init-check`
+  lists it.
+- `factory.py init --propose-checks [--print]`: a `.factory/checks.sh` proposed from the commands
+  `.github/workflows/*.yml` runs on pull requests, each block naming its workflow, job and step; unsure ones
+  commented out with the reason; steps needing secrets, services, a deploy or only the network left out and listed;
+  `package.json` scripts, `pyproject.toml` tools, Makefile and Taskfile targets, `go.mod` and `*.tf` as hints. It
+  writes `checks.proposed.sh` when the repo already has a `checks.sh`. PyYAML when installed, else a built-in parser
+  for the YAML subset workflows use. `/factory init` asks the user to confirm the file before committing it.
+- Copilot steps: `FACTORY_COPILOT_ALLOW_TOOLS` names a file of Copilot CLI patterns (`write`, `shell(uv:*)`, …) that
+  replace `--allow-all-tools` with one `--allow-tool` each (the homelab runners' command allowlist by repo type); the
+  deny rules stay and win. Unset, nothing changes.
+- Tests: `tests/test_secret_scan.py` (a planted fake AWS-style key, generated at runtime, fails the gate and refuses
+  the push on a scratch repo with a bare origin and a stub `gh`; history-only findings; a secret already on the base;
+  the base's ignore file applies and the branch's doesn't; the job's own allowlist escalated; gitleaks missing; the
+  scan off; the copilot allowlist; the real gitleaks when installed, else a stub that redacts the same way) and
+  `tests/test_init_checks.py` (Python with uv, Node, Terraform and Go workflows, with PyYAML and the built-in
+  parser). The other test harnesses get a clean gitleaks stub (`tests/stubs.py`).
+
 ## software-factory 0.13.0 — 2026-11-29
 
 - Adopting a job from its PR. `factory.py update <job> [--pr N]` on a checkout with no `.factory/jobs/<job>/` (a

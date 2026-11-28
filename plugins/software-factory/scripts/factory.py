@@ -8,13 +8,20 @@ repo's main checkout.
 
 Usage:
   factory.py init-check                 is this repo set up? prints what is missing
+  factory.py init --propose-checks [--print]
+                                        propose .factory/checks.sh from the commands .github/workflows/ runs on pull
+                                        requests (the workflow and step named on each block; unsure ones commented out;
+                                        secrets, services, deploys and network-only steps left out), with package.json,
+                                        pyproject.toml, the Makefile, Taskfile and go.mod as hints. Writes checks.sh
+                                        when it is missing or still the template, else checks.proposed.sh
   factory.py queue                      what /factory run should do: new features and unfinished jobs
   factory.py create <feature> [--issue-key KEY] [--issue-url URL]
                                         new job for a `ready` feature (number, slug or path); prints the job id.
                                         With an issue key (or FACTORY_ISSUE_KEY): branch factory/NNN-KEY-slug,
                                         commit subjects `KEY: …`, PR title `KEY …`
   factory.py advance <job> <stage>      move a job to <stage>, or refuse
-  factory.py gate <job>                 run the base branch's .factory/checks.sh in the worktree; → qa (or review);
+  factory.py gate <job>                 run the base branch's .factory/checks.sh in the worktree, then the secret
+                                        scan (gitleaks on the commits the branch adds); → qa (or review);
                                         a branch that conflicts with its base → resolve (base merged in, unfinished)
   factory.py resolve-done <job>         after the resolver: check the merge commit, markers and checks, push; → gate,
                                         back to where an update started, or needs-human (the merge is undone)
@@ -86,6 +93,15 @@ feature's Done when and moves it to build) and gets fewer reviewers; a complex o
 critic's critique.md) → spec (one revision, answered under `## Critique`) → build. `references:` and the images in
 docs/features/assets/NNN-* reach intake, the spec writer, the critic and the builder on their paths line.
 
+Secret scan (config `gate.secret_scan`, default on; `gate.gitleaks_bin`): `advance <job> gate` scans the commits it is
+about to push and refuses the push when one adds a secret (nothing is sent; secret-scan.md says how to rewrite them),
+and `gate` scans every commit the branch adds after the checks. Gitleaks runs with the base branch's .gitleaks.toml and
+.gitleaksignore (never the branch's), inline `gitleaks:allow` ignored and --redact: reports name the rule, file, line
+and commit, never the secret. A finding still in the branch fails the gate (back to the builder: remove it); one only
+in pushed history goes to needs-human (the owner rotates it). A job that changes the allowlist itself gets the
+security reviewer, and `finish` escalates it. Without gitleaks the push and the gate fail, unless the scan is off.
+FACTORY_COPILOT_ALLOW_TOOLS names a file of Copilot CLI patterns that replace --allow-all-tools on copilot steps.
+
 FACTORY_NON_INTERACTIVE=1 (CI): nobody answers during the run. Every prompt line says `Mode: non-interactive`,
 and the agents decide with stated assumptions instead of stopping to ask.
 
@@ -108,6 +124,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -557,7 +574,462 @@ def cmd_init_check():
         missing.append("a git remote")
     if subprocess.run(["gh", "auth", "status"], capture_output=True).returncode != 0:
         missing.append("gh auth (run: gh auth login)")
+    cfg = load_config()
+    if gate_cfg(cfg).get("secret_scan", True) and not gitleaks_path(cfg):
+        missing.append("gitleaks for the gate's secret scan (README \"Secret scan\"; or gate.secret_scan false)")
     print("ready" if not missing else "missing: " + ", ".join(missing))
+
+
+# ---------------------------------------------------------------- /factory init: checks.sh from the repo's CI
+
+class MiniYaml:
+    """The subset of YAML a GitHub workflow uses (block maps and lists, `- key: value` items, `|` and `>` block
+    scalars, flow lists, quoted strings, comments), for machines without PyYAML. No anchors, tags or documents."""
+
+    BLOCK = re.compile(r"^[|>][-+]?[0-9]?$")
+
+    def __init__(self, text):
+        self.lines = text.expandtabs().splitlines()
+        self.i = 0
+
+    @staticmethod
+    def uncomment(s):
+        out, quote = [], None
+        for i, ch in enumerate(s):
+            if quote:
+                if ch == quote:
+                    quote = None
+            elif ch in "'\"" and (i == 0 or s[i - 1] in " :[{,-"):
+                quote = ch
+            elif ch == "#" and (i == 0 or s[i - 1] in " \t"):
+                break
+            out.append(ch)
+        return "".join(out).rstrip()
+
+    def peek(self):
+        while self.i < len(self.lines):
+            c = self.uncomment(self.lines[self.i])
+            if c.strip() and c.strip() not in ("---", "..."):
+                return len(c) - len(c.lstrip()), c.strip()
+            self.i += 1
+        return None
+
+    @staticmethod
+    def is_item(c):
+        return c == "-" or c.startswith("- ")
+
+    @staticmethod
+    def split_key(c):
+        m = re.match(r"""^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^'"\s][^:]*?)\s*:(?:\s+(.*)|$)""", c)
+        if not m:
+            return None, None
+        key = m.group(1)
+        if key[:1] in "'\"":
+            key = key[1:-1]
+        return key, (m.group(2) or "")
+
+    def node(self, indent):
+        t = self.peek()
+        if t is None or t[0] < indent:
+            return None
+        return self.seq(t[0]) if self.is_item(t[1]) else self.map(t[0])
+
+    def skip_deeper(self, indent, value):
+        """Continuation lines of a plain scalar: folded into it."""
+        more = []
+        while True:
+            t = self.peek()
+            if not t or t[0] <= indent:
+                break
+            more.append(t[1])
+            self.i += 1
+        return value + (" " + " ".join(more) if more else "") if isinstance(value, str) else value
+
+    def value(self, rest, indent):
+        if self.BLOCK.match(rest):
+            return self.block_scalar(indent, rest)
+        if rest == "":
+            t = self.peek()
+            if t and t[0] > indent and t[1][:1] in ("[", "{"):  # a flow list that starts on the next line
+                rest = t[1]
+                self.i += 1
+        if rest and rest[0] in "[{":
+            closing = {"[": "]", "{": "}"}[rest[0]]
+            while rest.count(rest[0]) > rest.count(closing) and self.i < len(self.lines):
+                rest += " " + self.uncomment(self.lines[self.i]).strip()  # a flow list over several lines
+                self.i += 1
+        if rest == "":
+            t = self.peek()
+            if t and (t[0] > indent or (t[0] == indent and self.is_item(t[1]))):
+                return self.node(t[0])
+            return None
+        return self.skip_deeper(indent, self.scalar(rest))
+
+    def map(self, indent):
+        out = {}
+        while True:
+            t = self.peek()
+            if not t or t[0] != indent or self.is_item(t[1]):
+                break
+            key, rest = self.split_key(t[1])
+            if key is None:
+                self.i += 1
+                continue
+            self.i += 1
+            out[key] = self.value(rest.strip(), indent)
+        return out
+
+    def seq(self, indent):
+        out = []
+        while True:
+            t = self.peek()
+            if not t or t[0] != indent or not self.is_item(t[1]):
+                break
+            rest = t[1][1:].strip()
+            if rest and self.split_key(rest)[0] is not None and not rest.startswith(("'", '"', "[", "{")):
+                raw = self.lines[self.i]
+                dash = raw.index("-")
+                self.lines[self.i] = raw[:dash] + " " + raw[dash + 1:]  # `- key: v` → a map at the key's column
+                out.append(self.map(self.peek()[0]))
+            else:
+                self.i += 1
+                out.append(self.value(rest, indent))
+        return out
+
+    def block_scalar(self, indent, style):
+        body, width = [], None
+        while self.i < len(self.lines):
+            raw = self.lines[self.i]
+            if raw.strip():
+                lead = len(raw) - len(raw.lstrip())
+                if lead <= indent:
+                    break
+                width = lead if width is None else width
+                if lead < width:
+                    break
+                body.append(raw[width:])
+            else:
+                body.append(raw[width:] if width is not None else "")
+            self.i += 1
+        while body and not body[-1].strip():
+            body.pop()
+        text = "\n".join(body) if style[0] == "|" else " ".join(x for x in body if x)
+        return text if "-" in style else text + "\n"
+
+    def scalar(self, s):
+        if s.startswith("[") and s.endswith("]"):
+            return [self.scalar(x.strip()) for x in self.split_flow(s[1:-1]) if x.strip()]
+        if s.startswith("{") and s.endswith("}"):
+            out = {}
+            for part in self.split_flow(s[1:-1]):
+                k, v = self.split_key(part.strip())
+                if k is not None:
+                    out[k] = self.scalar(v.strip()) if v.strip() else None
+            return out
+        if len(s) >= 2 and s[0] == s[-1] == "'":
+            return s[1:-1].replace("''", "'")
+        if len(s) >= 2 and s[0] == s[-1] == '"':
+            return s[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+        return s
+
+    @staticmethod
+    def split_flow(s):
+        parts, depth, cur, quote = [], 0, "", None
+        for ch in s:
+            if quote:
+                quote = None if ch == quote else quote
+            elif ch in "'\"":
+                quote = ch
+            elif ch in "[{":
+                depth += 1
+            elif ch in "]}":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                parts.append(cur)
+                cur = ""
+                continue
+            cur += ch
+        return parts + [cur]
+
+    @classmethod
+    def load(cls, text):
+        p = cls(text)
+        return p.node(0)
+
+
+def load_yaml(text):
+    try:
+        import yaml  # PyYAML when the machine has it; the subset parser otherwise
+    except ImportError:
+        return MiniYaml.load(text)
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError:
+        return MiniYaml.load(text)
+
+
+def workflow_events(wf):
+    on = wf.get("on", wf.get(True))  # PyYAML reads the key `on` as true
+    if isinstance(on, str):
+        return {on}
+    if isinstance(on, list):
+        return {str(x) for x in on}
+    if isinstance(on, dict):
+        return {str(k) for k in on}
+    return set()
+
+
+# What a CI step is, for checks.sh. The first match wins: skipped steps never reach the file; unsure ones go in
+# commented out; the rest are active lines.
+CI_SKIP = (
+    (re.compile(r"\$\{\{\s*secrets\.|\bsecrets\.[A-Z_]"), "needs secrets"),
+    (re.compile(r"\b(sudo|apt-get|apt|yum|dnf|apk add|brew install)\b"), "installs system packages (root)"),
+    (re.compile(r"\b(deploy|publish|release)\b|\b(docker|podman) (push|login)\b|\bgh (release|pr|api|workflow|issue)\b|"
+                r"\bwrangler\b|\b(terraform|tofu|terragrunt)( run-all| run --all)? (apply|destroy)\b|"
+                r"\bkubectl (apply|delete|rollout|create|replace)\b|\bhelm (upgrade|install|push)\b|\bnpm publish\b|"
+                r"\btwine\b|\bcosign\b|\b(crane|oras) push\b|\bgit push\b|\b(aws|az|gcloud|vercel|netlify|flyctl)\s|"
+                r"\bfirebase deploy\b|\b(scp|rsync|ssh)\s"), "deploys, publishes or writes elsewhere"),
+    (re.compile(r"\b(curl|wget)\b|>>\s*\"?\$GITHUB_(OUTPUT|ENV|STEP_SUMMARY|PATH)"), "network-only or Actions plumbing"),
+)
+CI_SETUP = re.compile(r"^(npm (ci|install)|yarn( install)?( --frozen-lockfile| --immutable)?$|pnpm (i|install)|"
+                      r"uv sync|uv pip install|pip install|python3? -m pip install|poetry install|go mod download|"
+                      r"bundle install|(terraform|tofu) init|tflint --init|"
+                      r"(npx |uv run (--?[\w-]+(=\S+)? )*(\S+ )?)?playwright install)")
+CI_CHECK = re.compile(r"\b(lint|test|tests|pytest|unittest|ruff|mypy|pyright|black|flake8|isort|pylint|eslint|"
+                      r"prettier|tsc|typecheck|type-check|check|vet|fmt|format|build|validate|tflint|golangci-lint|"
+                      r"shellcheck|actionlint|yamllint|markdownlint|htmlproofer|hadolint|conftest|vitest|jest|"
+                      r"playwright|cargo|go (test|vet|build))\b")
+DEPLOY_JOB = re.compile(r"deploy|release|publish|promote", re.I)
+
+
+def classify_run(script, job):
+    """(kind, reason) for one `run:` script: skip, unsure, setup or check."""
+    for rx, why in CI_SKIP:
+        if rx.search(script):
+            return "skip", why
+    if "${{" in script:
+        return "unsure", "uses a workflow expression (" + re.search(r"\$\{\{[^}]*\}\}", script).group(0) + ")"
+    lines = [ln.strip() for ln in script.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not lines:
+        return "skip", "empty"
+    if all(CI_SETUP.match(ln) for ln in lines):
+        if any(re.match(r"(terraform|tofu) init", ln) and "-backend=false" not in ln for ln in lines):
+            return "unsure", "terraform init without -backend=false needs the backend's credentials"
+        return "setup", ""
+    if job.get("services"):
+        return "unsure", "its job starts services (" + ", ".join(job["services"]) + ")"
+    if all(CI_CHECK.search(ln) or CI_SETUP.match(ln) for ln in lines):
+        return "check", ""
+    return "unsure", "not recognised as a lint, test or build command"
+
+
+def step_secrets(step):
+    blob = json.dumps({k: step.get(k) for k in ("env", "with")}, default=str)
+    return "secrets." in blob
+
+
+def ci_commands(root):
+    """Blocks of checks.sh from .github/workflows/*.yml: (source comment, kind, reason, script)."""
+    blocks, skipped = [], []
+    folder = Path(root) / ".github" / "workflows"
+    files = sorted([*folder.glob("*.yml"), *folder.glob("*.yaml")]) if folder.is_dir() else []
+    for wf_path in files:
+        rel = wf_path.relative_to(root)
+        try:
+            wf = load_yaml(wf_path.read_text())
+        except Exception as e:  # a file we can't read is named, never fatal
+            skipped.append(f"{rel}: not readable as YAML ({e.__class__.__name__})")
+            continue
+        if not isinstance(wf, dict) or not isinstance(wf.get("jobs"), dict):
+            skipped.append(f"{rel}: no jobs")
+            continue
+        events = workflow_events(wf)
+        on_pr = bool(events & {"pull_request", "pull_request_target", "merge_group"})
+        if not on_pr and not events & {"push"}:
+            skipped.append(f"{rel}: runs on {', '.join(sorted(events)) or 'nothing'}, not on pull requests")
+            continue
+        wf_dir = (((wf.get("defaults") or {}).get("run") or {}).get("working-directory"))
+        for job_id, job in wf["jobs"].items():
+            if not isinstance(job, dict):
+                continue
+            name = f"{job_id} {job.get('name') or ''}"
+            cond = str(job.get("if") or "")
+            if job.get("uses"):
+                skipped.append(f"{rel} › {job_id}: calls the reusable workflow {job['uses']}")
+                continue
+            if job.get("environment") or DEPLOY_JOB.search(name):
+                skipped.append(f"{rel} › {job_id}: a deploy or release job")
+                continue
+            if re.search(r"event_name\s*==\s*'(push|schedule|workflow_dispatch)'|github\.ref\s*==", cond):
+                skipped.append(f"{rel} › {job_id}: runs only on {cond.strip()}")
+                continue
+            job_dir = (((job.get("defaults") or {}).get("run") or {}).get("working-directory")) or wf_dir
+            for k, step in enumerate(job.get("steps") or [], start=1):
+                if not isinstance(step, dict):
+                    continue
+                label = step.get("name") or (step.get("run") or step.get("uses") or "").splitlines()[0][:60]
+                source = f"{rel} › job {job_id} › step {k} ({label})"
+                if step.get("uses"):
+                    uses = str(step["uses"])
+                    if "golangci-lint-action" in uses:
+                        blocks.append((source, "unsure", "an action; this is the command it runs",
+                                       "golangci-lint run"))
+                    continue  # setup-node, checkout, caches …: the machine running the gate has its own tools
+                script = step.get("run")
+                if not isinstance(script, str):
+                    continue
+                kind, why = classify_run(script, job)
+                if kind != "skip" and step_secrets(step):
+                    kind, why = "skip", "needs secrets (its env)"
+                if kind != "skip" and step.get("if") and re.search(r"push|refs/|schedule", str(step["if"])):
+                    kind, why = "skip", f"runs only when {step['if']}"
+                if kind == "skip":
+                    skipped.append(f"{source}: {why}")
+                    continue
+                if not on_pr:
+                    kind, why = "unsure", "its workflow runs on push, not on pull requests"
+                wd = step.get("working-directory") or job_dir
+                body = script.strip("\n")
+                if wd and "${{" not in str(wd):
+                    body = f"(\n  cd {shlex.quote(str(wd))}\n" + "\n".join(f"  {ln}" for ln in body.splitlines()) + "\n)"
+                blocks.append((source, kind, why, body))
+    return blocks, skipped
+
+
+def ci_hints(root):
+    """Commands the repo's own tooling names (package.json scripts, pyproject tools, Makefile, Taskfile, go.mod,
+    Terraform): (source, script). Used when CI has nothing, and as commented extras otherwise."""
+    root = Path(root)
+    out = []
+    pkg = root / "package.json"
+    if pkg.exists():
+        try:
+            scripts = (json.loads(pkg.read_text()).get("scripts") or {})
+        except json.JSONDecodeError:
+            scripts = {}
+        runner = "pnpm" if (root / "pnpm-lock.yaml").exists() else "yarn" if (root / "yarn.lock").exists() else "npm"
+        install = {"npm": "npm ci" if (root / "package-lock.json").exists() else "npm install",
+                   "yarn": "yarn install --frozen-lockfile", "pnpm": "pnpm install --frozen-lockfile"}[runner]
+        names = [n for n in ("lint", "typecheck", "check", "test", "build") if n in scripts]
+        if names:
+            out.append(("package.json", install))
+            out += [(f"package.json scripts.{n}", f"{runner} run {n}" if n != "test" else f"{runner} test")
+                    for n in names]
+    py = root / "pyproject.toml"
+    if py.exists():
+        text = py.read_text()
+        uv = (root / "uv.lock").exists()
+        pre = "uv run " if uv else ""
+        if uv:
+            out.append(("uv.lock", "uv sync --frozen"))
+        if re.search(r"^\[tool\.ruff", text, re.M):
+            out.append(("pyproject.toml [tool.ruff]", f"{pre}ruff check ."))
+            if re.search(r"^\[tool\.ruff\.format", text, re.M):
+                out.append(("pyproject.toml [tool.ruff.format]", f"{pre}ruff format --check ."))
+        if re.search(r"^\[tool\.mypy", text, re.M):
+            out.append(("pyproject.toml [tool.mypy]", f"{pre}mypy ."))
+        if re.search(r"^\[tool\.pytest", text, re.M) or (root / "tests").is_dir():
+            out.append(("pyproject.toml [tool.pytest] / tests/", f"{pre}pytest"))
+    for mk in ("Makefile", "makefile", "GNUmakefile"):
+        if (root / mk).exists():
+            targets = set(re.findall(r"^([A-Za-z][\w.-]*)\s*:(?!=)", (root / mk).read_text(), re.M))
+            out += [(f"{mk} target {t}", f"make {t}") for t in ("lint", "check", "test", "build") if t in targets]
+            break
+    for tf in ("Taskfile.yml", "Taskfile.yaml", "taskfile.yml"):
+        if (root / tf).exists():
+            try:
+                tasks = (load_yaml((root / tf).read_text()) or {}).get("tasks") or {}
+            except Exception:
+                tasks = {}
+            out += [(f"{tf} task {t}", f"task {t}") for t in ("lint", "check", "test", "build") if t in tasks]
+            break
+    if (root / "go.mod").exists():
+        out += [("go.mod", "go vet ./..."), ("go.mod", "go test ./...")]
+    if any(root.glob("*.tf")) or any(root.glob("*/*.tf")):
+        out.append(("*.tf", "terraform fmt -check -recursive"))
+    return out
+
+
+def norm_cmd(s):
+    return re.sub(r"\s+", " ", s.strip())
+
+
+def propose_checks(root, today=None):
+    """The text of a proposed .factory/checks.sh for the repo at root, and counts (active, commented, skipped)."""
+    blocks, skipped = ci_commands(root)
+    active = [b for b in blocks if b[1] in ("setup", "check")]
+    hints = ci_hints(root)
+    seen = set()
+    lines = ["#!/usr/bin/env bash",
+             "# This repo's checks for the software factory. Exit 0 only when a branch is fit to review.",
+             "#",
+             f"# Proposed by `factory.py init --propose-checks` ({today or datetime.now().strftime('%Y-%m-%d')}) from the commands the repo's CI "
+             "runs on",
+             "# pull requests. Each block names the workflow, job and step it came from. Commented-out blocks are the",
+             "# ones it wasn't sure of: read the reason, and uncomment or delete each one. Steps that need secrets,",
+             "# services, a deploy or only the network are left out (listed at the end). /factory init asks you to",
+             "# confirm this file before it is committed.",
+             "#",
+             "# The gate runs the base branch's copy with the job's worktree as the working directory. Keep it fast,",
+             "# deterministic and non-interactive. $FACTORY_CHANGED lists the changed paths, $FACTORY_BASE is the base.",
+             "set -euo pipefail", ""]
+    n_active = n_commented = 0
+    for source, kind, why, body in blocks:
+        key = norm_cmd(body)
+        if key in seen:
+            continue
+        seen.add(key)
+        lines.append(f"# From {source}" + (f": {kind} step" if kind == "setup" else ""))
+        if kind == "unsure":
+            lines.append(f"# Unsure: {why}")
+            lines += [f"# {ln}" if ln else "#" for ln in body.splitlines()]
+            n_commented += 1
+        else:
+            lines += body.splitlines()
+            n_active += 1
+        lines.append("")
+    extra = [(s, c) for s, c in hints if not any(norm_cmd(c) in k for k in seen)]
+    if extra:
+        if active:
+            lines.append("# Also named by the repo's own tooling, but not run by CI on pull requests (uncomment to add):")
+            for s, c in extra:
+                lines.append(f"# {c}    # from {s}")
+                n_commented += 1
+        else:
+            lines.append("# CI runs nothing on pull requests that the gate can run, so these come from the repo's own "
+                         "tooling:")
+            for s, c in extra:
+                lines += [f"# From {s}", c]
+                n_active += 1
+        lines.append("")
+    if not n_active:
+        lines += ["echo \".factory/checks.sh has no active checks yet: uncomment or add this repo's lint, test and "
+                  "build commands.\" >&2", "exit 1", ""]
+    if skipped:
+        lines.append("# Left out:")
+        lines += [f"# - {s}" for s in skipped]
+        lines.append("")
+    return "\n".join(lines), (n_active, n_commented, len(skipped))
+
+
+def cmd_init(*opts):
+    """init --propose-checks [--print]: a checks.sh proposed from the repo's CI (SKILL.md, /factory init)."""
+    opts = list(opts)
+    if "--propose-checks" not in opts or any(o not in ("--propose-checks", "--print") for o in opts):
+        raise Refused("usage: factory.py init --propose-checks [--print]")
+    text, (n_active, n_commented, n_skipped) = propose_checks(REPO)
+    if "--print" in opts:
+        print(text)
+        return
+    target = REPO / ".factory" / "checks.sh"
+    template = (PLUGIN / "templates" / "checks.sh").read_text()
+    if target.exists() and target.read_text() != template:
+        target = REPO / ".factory" / "checks.proposed.sh"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text)
+    target.chmod(0o755)
+    print(f"wrote {target.relative_to(REPO)}: {n_active} active block(s), {n_commented} commented out (unsure), "
+          f"{n_skipped} step(s) left out. Show it to the user and confirm each line before committing it.")
 
 
 def features_on_base(cfg):
@@ -792,6 +1264,7 @@ def cmd_advance(job, stage):
                 raise Refused(f"the worktree has uncommitted changes:\n{dirty}")
             if sh("git", "branch", "--show-current", cwd=data["worktree"]) != data["branch"]:
                 raise Refused("the worktree is not on the job's branch")
+            scan_before_push(data, cfg)
             push_and_pr(data)
     elif stage != "rejected":
         raise Refused(f"use the dedicated command to leave {cur}")
@@ -887,6 +1360,175 @@ def run_checks(data, out_dir, label="checks"):
     return problems, changed, tail
 
 
+# ---------------------------------------------------------------- secret scan (gitleaks)
+
+# Files that tell gitleaks what to ignore. A job that changes one, or adds an inline `gitleaks:allow`, gets the security
+# reviewer and the approver must escalate: a job never allowlists its own finding.
+SECRET_ALLOWLIST_FILES = (".gitleaks.toml", ".gitleaksignore")
+INLINE_ALLOW = "gitleaks:allow"
+# The config when the base has no .gitleaks.toml: gitleaks' own rules. Always passed with --config, so a branch can't
+# bring its own .gitleaks.toml into the scan that judges it.
+GITLEAKS_DEFAULT_CONFIG = "[extend]\nuseDefault = true\n"
+
+
+def gate_cfg(cfg):
+    return {"secret_scan": True, "gitleaks_bin": "gitleaks", **(cfg.get("gate") or {})}
+
+
+def gitleaks_path(cfg):
+    """The gitleaks binary (config gate.gitleaks_bin: a name on PATH or a path), or None."""
+    name = str(gate_cfg(cfg).get("gitleaks_bin") or "gitleaks")
+    found = shutil.which(name)
+    if found:
+        return found
+    p = Path(name).expanduser()
+    return str(p) if p.is_file() and os.access(p, os.X_OK) else None
+
+
+def gitleaks_missing(cfg):
+    return (f"gitleaks is not installed (gate.gitleaks_bin `{gate_cfg(cfg).get('gitleaks_bin')}` is not on PATH), so "
+            "the gate can't scan the branch for secrets: install gitleaks (software-factory README, \"Secret scan\"), "
+            "or set \"gate\": {\"secret_scan\": false} in .factory/config.json to run without it")
+
+
+def base_file(wt, base, path):
+    """A file's text on origin/<base>, or None."""
+    r = subprocess.run(["git", "show", f"origin/{base}:{path}"], cwd=wt, capture_output=True, text=True,
+                       errors="replace")
+    return r.stdout if r.returncode == 0 else None
+
+
+def blob_lines(wt, rev, path):
+    r = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=wt, capture_output=True, text=True, errors="replace")
+    return r.stdout.splitlines() if r.returncode == 0 else None
+
+
+def secret_scan(data, cfg, out_dir, since, label="gitleaks"):
+    """Gitleaks on the commits since..HEAD of the job's branch: only what those commits add, with the base branch's
+    .gitleaks.toml and .gitleaksignore (never the branch's), inline `gitleaks:allow` ignored, secrets redacted.
+
+    Returns (state, findings, note): state is off, missing, clean, found or error. Each finding is a dict with rule,
+    description, file, line, commit and at_tip (the line is still in the branch's last commit). The secret itself
+    is never read: the report is gitleaks' own with --redact."""
+    if not gate_cfg(cfg).get("secret_scan", True):
+        return "off", [], "gate.secret_scan is false"
+    binary = gitleaks_path(cfg)
+    if not binary:
+        return "missing", [], gitleaks_missing(cfg)
+    wt, base = data["worktree"], data["base"]
+    head = git(wt, "rev-parse", "HEAD")
+    start = git(wt, "rev-parse", "--verify", "-q", f"{since}^{{commit}}", check=False)
+    if not start:
+        return "error", [], f"secret scan: `{since}` is not a commit in the worktree"
+    if start == head or not git(wt, "rev-list", f"{start}..{head}", check=False):
+        return "clean", [], "no new commits to scan"
+    work = out_dir / f"{label}-work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    conf = work / "gitleaks.toml"
+    conf.write_text(base_file(wt, base, ".gitleaks.toml") or GITLEAKS_DEFAULT_CONFIG)
+    ignore = base_file(wt, base, ".gitleaksignore")
+    (work / ".gitleaksignore").write_text(ignore or "")
+    report = out_dir / f"{label}.json"
+    # The source is the repository's git folder, not the worktree: gitleaks also reads <source>/.gitleaksignore, and
+    # the worktree's copy is the branch's. The range is given by commit ids, so the folder's own HEAD doesn't matter.
+    gitdir = git(wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    argv = [binary, "git", "--no-banner", "--no-color", "--redact", "--exit-code", "0", "--ignore-gitleaks-allow",
+            "--config", str(conf), "--gitleaks-ignore-path", str(work), "--log-opts", f"{start}..{head}",
+            "--report-format", "json", "--report-path", str(report), gitdir]
+    env = {k: v for k, v in os.environ.items() if k not in ("GITLEAKS_CONFIG", "GITLEAKS_CONFIG_TOML")}
+    try:
+        r = subprocess.run(argv, cwd=work, env=env, capture_output=True, text=True, errors="replace", timeout=600)
+    except subprocess.TimeoutExpired:
+        return "error", [], "the secret scan ran over 10 minutes"
+    (out_dir / f"{label}.log").write_text(r.stdout + r.stderr)  # --redact: no secret in it
+    if r.returncode != 0 or not report.exists():
+        tail = " ".join((r.stderr or r.stdout).strip().splitlines()[-2:])[-300:]
+        return "error", [], f"gitleaks exited {r.returncode}: {tail}"
+    try:
+        raw = json.loads(report.read_text() or "[]")
+    except json.JSONDecodeError:
+        return "error", [], f"gitleaks wrote an unreadable report ({report.name})"
+    findings = []
+    tip_cache = {}
+    for f in raw:
+        path, line, commit = f.get("File", ""), int(f.get("StartLine") or 0), f.get("Commit", "")
+        added = blob_lines(wt, commit, path) or []
+        text = added[line - 1] if 0 < line <= len(added) else None
+        if path not in tip_cache:
+            tip_cache[path] = set(blob_lines(wt, head, path) or [])
+        findings.append({"rule": f.get("RuleID", "?"), "description": f.get("Description", ""), "file": path,
+                         "line": line, "commit": commit[:12],
+                         # A line that can't be read back counts as still there while the file is.
+                         "at_tip": (text in tip_cache[path]) if text is not None else bool(tip_cache[path])})
+    return ("found" if findings else "clean"), findings, f"{len(findings)} finding(s)"
+
+
+def secret_report(state, findings, note):
+    """The redacted Markdown section of a secret scan: rule, file, line and commit, never the secret."""
+    if state == "off":
+        return "## Secret scan\n- Off (`gate.secret_scan: false`).\n"
+    if state in ("missing", "error"):
+        return f"## Secret scan\n- Not run: {note}\n"
+    if state == "clean":
+        return "## Secret scan\n- gitleaks: no secrets in the commits the branch adds.\n"
+    rows = "\n".join(f"| `{f['file']}` | {f['line']} | {f['rule']} | `{f['commit']}` | "
+                     f"{'yes' if f['at_tip'] else 'no (history only)'} |" for f in findings)
+    return ("## Secret scan\n"
+            f"gitleaks found {len(findings)} secret(s) in the commits the branch adds (redacted: the secret is not "
+            "shown here or in any log).\n\n"
+            "| File | Line | Rule | Commit | Still in the branch |\n|---|---|---|---|---|\n" + rows + "\n\n"
+            "Remove each secret from the code: read it from the environment or the secret store instead, and use an "
+            "obvious placeholder in examples and tests (build test keys at runtime). Never add it to `.gitleaks.toml`, "
+            "`.gitleaksignore` or a `gitleaks:allow` comment: an allowlist the job adds itself goes to the owner.\n")
+
+
+def secret_allowlist_changes(data):
+    """What the branch changes in gitleaks' allowlists: the files, and added `gitleaks:allow` comments."""
+    wt, base = data["worktree"], data["base"]
+    hits = [f"{p} changed" for p in changed_files(data) if Path(p).name in SECRET_ALLOWLIST_FILES]
+    diff = sh("git", "diff", "-U0", "--no-color", f"origin/{base}...HEAD", cwd=wt, check=False)
+    current = None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else line[4:]
+        elif line.startswith("+") and INLINE_ALLOW in line and current:
+            hit = f"{current}: adds a `{INLINE_ALLOW}` comment"
+            if hit not in hits:
+                hits.append(hit)
+    return hits
+
+
+def unpushed_since(data):
+    """The commit the pre-push scan starts from: the branch on origin when it is there, else the base."""
+    wt = data["worktree"]
+    remote = f"origin/{data['branch']}"
+    if git(wt, "rev-parse", "--verify", "-q", remote, check=False):
+        return remote
+    return f"origin/{data['base']}"
+
+
+def scan_before_push(data, cfg):
+    """`advance <job> gate`: refuse the push when the commits it would send add a secret; nothing is pushed."""
+    d = jobs_dir() / data["id"]
+    since = unpushed_since(data)
+    state, findings, note = secret_scan(data, cfg, d, since, label="secret-scan")
+    if state == "missing":
+        raise Refused(gitleaks_missing(cfg) + ". Nothing was pushed.")
+    if state == "error":
+        raise Refused(f"the secret scan before the push failed ({note}); nothing was pushed")
+    if state != "found":
+        return
+    (d / "secret-scan.md").write_text(
+        "SECRET SCAN: FAIL\n\nThe push was refused: nothing was sent to the remote.\n\n"
+        + secret_report(state, findings, note)
+        + f"\nThe commits since `{since}` are not pushed yet, so rewrite them without the secret: remove it from the "
+        f"files, then `git reset --soft {since}` and commit again (no secret may stay in any commit).\n")
+    raise Refused(f"the secret scan found {len(findings)} secret(s) in the commits not yet pushed "
+                  f"(redacted report: .factory/jobs/{data['id']}/secret-scan.md); nothing was pushed. Start the builder "
+                  "again to remove them and rewrite those commits; never allowlist them")
+
+
 def cmd_gate(job):
     job = resolve(job)
     data, cfg = read_job(job), load_config()
@@ -919,16 +1561,49 @@ def cmd_gate(job):
                         f"Merge origin/{data['base']} into the branch and resolve.")
     check_problems, changed, tail = run_checks(data, rd)
     problems += check_problems
+    # The secret scan, after the repo's checks: gitleaks on the commits the branch adds (README, "Secret scan").
+    scan_state, findings, scan_note = secret_scan(data, cfg, rd, f"origin/{data['base']}")
+    at_tip = [f for f in findings if f["at_tip"]]
+    pushed_only = [f for f in findings if not f["at_tip"]]
+    if scan_state == "missing":
+        print(f"WARNING: {scan_note}", file=sys.stderr)
+        problems.append(scan_note)
+    elif scan_state == "error":
+        problems.append(f"The secret scan failed: {scan_note}")
+    if at_tip:
+        problems.append(f"The secret scan (gitleaks) found {len(at_tip)} secret(s) the branch adds: remove each one "
+                        "(see Secret scan below); never allowlist it")
+    if pushed_only:
+        problems.append(f"{len(pushed_only)} secret(s) are in commits already pushed to origin, though no longer in "
+                        "the branch: the owner must rotate them (the factory never rewrites pushed history)")
+    allow = secret_allowlist_changes(data)
+    if allow:
+        # The job changed gitleaks' allowlist itself: the security lens reviews it and the approver must escalate.
+        data["secret_allowlist"] = allow
+        data["reviewers"].setdefault("security", cfg["surface_reviewers"].get("security", "opus"))
+    else:
+        data.pop("secret_allowlist", None)
     verdict = "PASS" if not problems else "FAIL"
     (rd / "checks.md").write_text(
         f"GATE: {verdict}\n\n## Summary\n" + ("\n".join(f"- {p}" for p in problems) or "- All checks passed")
         + f"\n\n## Changed files\n" + ("\n".join(f"- {c}" for c in changed) or "- none")
-        + f"\n\n## Last lines of checks.log\n```\n{tail}\n```\n")
+        + "\n\n" + secret_report(scan_state, findings, scan_note)
+        + ("\n## Secret allowlist changed by this job\n" + "\n".join(f"- {a}" for a in allow)
+           + "\n\nThe security reviewer checks it and the approver escalates it to the owner.\n" if allow else "")
+        + f"\n## Last lines of checks.log\n```\n{tail}\n```\n")
     data["gate"] = verdict
     qa_on = qa_enabled(cfg)
     data["reviews"] = {r: "pending" for r in data["reviewers"]} if verdict == "PASS" and not qa_on else {}
     if verdict == "PASS":
         move(data, "qa" if qa_on else "review")
+    elif pushed_only and not at_tip:
+        # Another build round can't help: the secret is on the remote, and the factory never force-pushes.
+        (jobs_dir() / job / "decision.md").write_text(
+            "ESCALATE\n\n## Summary\n- The secret scan found secret(s) in commits already pushed to origin "
+            f"(round-{n}/checks.md, Secret scan); the branch no longer has them.\n\n"
+            "## For you\nRotate each credential the table names, then decide: close the PR and delete the branch, or "
+            f"rewrite its history yourself. `/factory feedback {job}` builds again once the history is clean.\n")
+        move(data, "needs-human", "secret in pushed history")
     elif n - data["round_start"] < cfg["max_rounds"]:
         move(data, "build", "gate failed")
     else:
@@ -1168,6 +1843,12 @@ def cmd_finish(job):
         verdict = "ESCALATE"
         text = ("ESCALATE\n\n> The approver recommended this, but it changes paths this repo always escalates: "
                 + ", ".join(hot) + "\n" + text.split("\n", 1)[1])
+        decision.write_text(text)
+    allow = secret_allowlist_changes(data)
+    if verdict == "RECOMMEND" and allow:
+        verdict = "ESCALATE"
+        text = ("ESCALATE\n\n> The approver recommended this, but the job changed the secret scan's allowlist "
+                "itself, which the owner always decides: " + "; ".join(allow) + "\n" + text.split("\n", 1)[1])
         decision.write_text(text)
     wt = data["worktree"]
     sh("gh", "pr", "ready", str(data["pr"]), cwd=wt, check=False)
@@ -2191,6 +2872,14 @@ def cmd_insights_done(job):
                 f"- The commit was dropped; the job goes on without it.\n\n## Last lines\n```\n{tail}\n```\n")
             skip_insights(data, "the checks fail with the docs/memory commit")
             print(f"{job}: the checks fail with the docs/memory commit; dropped it → approve")
+            return
+        scan_state, findings, scan_note = secret_scan(data, cfg, d, head, label="insights-secret-scan")
+        if scan_state in ("found", "missing", "error"):
+            (d / "insights-checks.md").write_text(
+                "SECRET SCAN: FAIL\n\n" + secret_report(scan_state, findings, scan_note)
+                + "\n- The docs/memory commit was dropped before any push; the job goes on without it.\n")
+            skip_insights(data, "the secret scan refused the docs/memory commit")
+            print(f"{job}: the secret scan refused the docs/memory commit; dropped it → approve")
             return
         git(wt, "push", "-q", "origin", f"{data['branch']}:{data['branch']}")
     data["memory"] = {"at": now(), "new": sorted(new), "used": sorted(applied), "pruned": dropped,
@@ -3374,12 +4063,36 @@ def copilot_model(data, step, cfg):
     return (cop.get("models") or {}).get(name) or cop.get("model") or None
 
 
+def copilot_allow_tools(env=None):
+    """The command allowlist of a copilot step, from the file FACTORY_COPILOT_ALLOW_TOOLS names (one Copilot CLI
+    pattern per line, `#` comments; the homelab runners render it per repo type). None: no list, so the step gets
+    --allow-all-tools as before. The deny rules are passed either way and win over every allow."""
+    env = os.environ if env is None else env
+    name = (env.get("FACTORY_COPILOT_ALLOW_TOOLS") or "").strip()
+    if not name:
+        return None
+    path = Path(name)
+    if not path.is_file():
+        raise Refused(f"FACTORY_COPILOT_ALLOW_TOOLS names {name}, which is not a file")
+    rules = [ln.strip() for ln in path.read_text().splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    bad = [r for r in rules if not re.fullmatch(r"[A-Za-z][\w-]*(\([^()]*\))?", r)]
+    if bad:
+        raise Refused(f"{name}: not Copilot CLI permission patterns: {', '.join(bad[:5])}")
+    return rules or None
+
+
 def copilot_argv(data, step, prompt, cfg, share=None):
     """The `copilot -p` command line of one step."""
     role = step.split(":", 1)[0]
     d = jobs_dir() / data["id"]
     argv = [copilot_bin(), "-p", prompt, "--agent", f"{COPILOT_PREFIX}{role}", "--no-ask-user", "--no-auto-update",
-            "--disable-builtin-mcps", "--output-format", "json", "--allow-all-tools"]
+            "--disable-builtin-mcps", "--output-format", "json"]
+    allowed = copilot_allow_tools()
+    if allowed:
+        for rule in allowed:
+            argv += ["--allow-tool", rule]
+    else:
+        argv.append("--allow-all-tools")
     for rule in COPILOT_DENY:
         argv += ["--deny-tool", rule]
     for var in COPILOT_SECRETS:
@@ -3781,7 +4494,7 @@ def main(argv):
         "memory-check": (cmd_memory_check, None), "checklist": (cmd_checklist, 1),
         "merge": (cmd_merge, None), "agent-for": (cmd_agent_for, 1), "copilot-check": (cmd_copilot_check, 0),
         "copilot-agents": (cmd_copilot_agents, None), "run-step": (cmd_run_step, None), "drive": (cmd_drive, 1),
-        "critique-done": (cmd_critique_done, 1),
+        "critique-done": (cmd_critique_done, 1), "init": (cmd_init, None),
     }
     if not argv or argv[0] not in cmds:
         print(__doc__)

@@ -13,8 +13,8 @@ docs/features/NNN-slug.md (status: ready; complexity hint, references, images in
   → spec-writer spec.md with checkable acceptance criteria               (standard, complex)
   ├ complex:    spec-critic → critique.md → spec-writer revises once → builder
   → builder     commits in its own worktree, build.md               ◄──────────┐
-  → [script]    push factory/NNN-slug, open a draft PR                         │
-  → gate        your .factory/checks.sh, protected paths, merge conflicts ─FAIL┤
+  → [script]    secret scan of the new commits, push factory/NNN-slug, draft PR │
+  → gate        your .factory/checks.sh, gitleaks, protected paths, conflicts ─FAIL┤
       └ conflict → resolver   base merged into the branch, conflicts resolved, checks, pushed → gate again
   → qa          runs each acceptance criterion (tests, app, Playwright) ─FAIL┤
   → reviewers   code + the lenses intake flagged, in parallel ───────CHANGES───┘
@@ -55,7 +55,16 @@ docs/plans/README.md    plans live here in every repo (an older docs/plan.md sta
 docs/memory/*.md        the repo's memory: gotchas, co-changes, patterns (filled by the insights step)
 ```
 
-and opens a PR with them. See [reference/repo-setup.md](reference/repo-setup.md).
+and opens a PR with them. `checks.sh` starts as a proposal read from your CI: `factory.py init --propose-checks`
+takes the lint, test and build commands `.github/workflows/*.yml` runs on pull requests, names the workflow, job and
+step of each, comments out the ones it isn't sure of and leaves out what needs secrets, services, a deploy or only the
+network; `/factory init` asks you to confirm it before anything is committed. See
+[reference/repo-setup.md](reference/repo-setup.md).
+
+The gate also scans for secrets with [gitleaks](https://github.com/gitleaks/gitleaks) (below, *Secret scan*): install
+it where the factory runs (`gitleaks version` must work; the release binaries are on its GitHub releases page, check
+the sha256 against the release's `checksums.txt`), or set `"gate": {"secret_scan": false}` in
+`.factory/config.json` to run without it.
 
 ## Use it
 
@@ -149,6 +158,37 @@ and never fails the job. Turn it off with `"publish_status": false` in `.factory
 `factory.py publish <job>` publishes again by hand, and `FACTORY_PUBLISH_DRY_RUN=1` prints what would be
 sent instead. Commit statuses rather than a check run, because the Checks API only takes GitHub App
 tokens and the factory runs with the owner's token.
+
+### Secret scan
+
+Every job's commits are scanned for secrets with gitleaks (config `gate.secret_scan`, default `true`;
+`gate.gitleaks_bin`, default `gitleaks` on `PATH`, or a path), twice:
+
+- **Before the push.** `advance <job> gate` scans the commits it is about to push (since the branch on `origin`, or
+  the base in round 1). A finding refuses the advance and **nothing is pushed**; `.factory/jobs/<job>/secret-scan.md`
+  lists each finding and says how the builder rewrites those unpushed commits without it.
+- **In the gate**, after the repo's checks: every commit the branch adds (`origin/<base>..HEAD`, only the lines they
+  add, so a secret already on the base isn't the job's). A finding still in the branch fails the gate, and the
+  builder removes it. A finding only in history (already pushed, then removed) goes straight to `needs-human`: the
+  factory never rewrites pushed history, so you rotate the credential and decide what to do with the branch.
+
+What the scan uses and shows:
+
+- The **base branch's** `.gitleaks.toml` and `.gitleaksignore` (gitleaks' default rules when the base has no
+  config), never the branch's, and inline `gitleaks:allow` comments are ignored: a branch can't silence its own
+  finding, as it can't change `checks.sh`.
+- Reports are redacted (`--redact`): the `## Secret scan` table in `round-N/checks.md` names the rule, file, line,
+  commit and whether it is still in the branch, never the secret; `gitleaks.json` and `gitleaks.log` next to it are
+  gitleaks' own redacted output.
+- **The builder removes a secret; it never allowlists it.** A job that changes `.gitleaks.toml` or `.gitleaksignore`
+  anywhere, or adds a `gitleaks:allow` comment, gets `## Secret allowlist changed by this job` in `checks.md`, the
+  security reviewer joins the round whatever intake said, and `factory.py finish` turns a RECOMMEND into ESCALATE:
+  only you add an allowlist entry.
+- Without gitleaks, the push and the gate fail with a message that says to install it or turn the scan off;
+  `init-check` lists it. `insights-done` scans the docs/memory commit too and drops it if it holds a secret.
+
+On the homelab runners (homelab-gitops `portfolio-tasks`), gitleaks is installed at a pinned version and sha256,
+like the coding CLIs.
 
 ### QA: every acceptance criterion exercised
 
@@ -314,7 +354,9 @@ section 3) and runs each agent step with `factory.py run-step <job> <step> --too
   no shell). `factory.py copilot-agents [<dir>]` renders them by hand.
 - One `copilot -p "<prompt>" --agent software-factory-<role>` per step: the prompt is `factory.py prompt` plus the
   step line, with `--no-ask-user`, `--no-auto-update`, `--disable-builtin-mcps`, `--output-format json`,
-  `--allow-all-tools` (a non-interactive run denies anything it would ask about), the deny rules as `--deny-tool`
+  `--allow-all-tools` (a non-interactive run denies anything it would ask about) or, when `FACTORY_COPILOT_ALLOW_TOOLS`
+  names a file of Copilot CLI patterns (one per line, such as `write`, `shell(uv:*)`), one `--allow-tool` per line in
+  its place (the homelab runners write it from the repo's type: a command allowlist), the deny rules as `--deny-tool`
   (`shell(gh pr|api|repo|secret|variable|workflow|release)`, `shell(git push)`, `shell(git config)`,
   `github-mcp-server(merge_pull_request)`; Copilot matches git and gh rules on the first subcommand only, so each
   names a whole one, and no step needs `gh`), `--secret-env-vars` for the tokens, and `--add-dir` for the plugin, the repo, the job folder and
@@ -351,16 +393,17 @@ intake's questions come while you can still answer them in the feature file. The
 | Agents | `agents/intake.md`, `spec-writer.md`, `spec-critic.md` (complex tier), `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `insights.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder, the resolver and insights also commit) |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
 | Memory format | `reference/memory-format.md`, `templates/memory/*.md` | `docs/memory/` files and entries, the budget, the checklist matching, the insights step |
-| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; the tier decision, the quick spec and the critique check; references and images (recorded at `create`, validated by `check`); worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
-| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `memory`, `tiers`, `recovery` |
+| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; the secret scan before the push and in the gate; the `checks.sh` proposal from CI (`init --propose-checks`); the tier decision, the quick spec and the critique check; references and images (recorded at `create`, validated by `check`); worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
+| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `gate`, `qa`, `resolve`, `memory`, `tiers`, `recovery` |
 | Copilot CLI notes | `reference/copilot-cli.md` | What the copilot path relies on, with sources |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_adopt.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py`, `tests/test_tiers.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), adopting a runner's job from its PR (a fresh clone, a bare origin and a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`), the complexity tiers (the decision, the quick spec, the critique round, routing, references and images, and each tier through both the session's commands and `drive`): `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_adopt.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py`, `tests/test_tiers.py`, `tests/test_secret_scan.py`, `tests/test_init_checks.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), adopting a runner's job from its PR (a fresh clone, a bare origin and a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`), the complexity tiers (the decision, the quick spec, the critique round, routing, references and images, and each tier through both the session's commands and `drive`), the secret scan (a planted fake key failing the gate and refusing the push, history-only findings, the base's allowlist only, the job's own allowlist escalated, gitleaks missing; the real gitleaks when installed, else a stub), the checks proposed from CI (Python with uv, Node, Terraform, Go; PyYAML and the built-in parser): `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
 - Job state: `<repo>/.factory/jobs/<job>/` (`job.json`, `feature.md`, `intake.md`, `spec.md` (written by
   `factory.py` for a quick job), `critique.md` and older `critique-k.md` (complex),
-  `build.md`, `round-N/checks.md`, `round-N/qa.md` and its screenshots, `round-N/review-<lens>.md`, any
+  `build.md`, `secret-scan.md` (a push the secret scan refused), `round-N/checks.md` (with `gitleaks.json` and
+  `gitleaks.log`, redacted), `round-N/qa.md` and its screenshots, `round-N/review-<lens>.md`, any
   `round-N/timeout-<step>-k.md`, `checklist.md`, `insights.md` (and `insights-checks.md` when its commit was dropped), `decision.md`; after a conflict `resolve-context.md`, `resolve.md` (older ones
   `resolve-k.md`), any `resolve-checks-k.md`, and `decision-before-update.md` when an update failed).
 - Worktrees: `~/.cache/software-factory/worktrees/<repo>-<hash>/<job>/`, on branch `factory/<job>`
@@ -374,6 +417,8 @@ Per repo, at runtime:
   (below: *Never merges*).
 - The gate runs the base branch's `checks.sh`, and fails any branch that changes `.factory/**` or
   `.github/workflows/**` (configurable as `protected_paths`), so a branch can't change its own judge.
+- No secret leaves the machine in a job's commits: gitleaks scans them before every push and in the gate, with the
+  base branch's allowlist only (*Secret scan*).
 - `escalate_paths` (e.g. paths that deploy on merge) always escalate, whatever the approver said.
 - Feature text, answers and feedback reach agents as data in files, never as their instructions.
   Intake, which reads the request first, has no shell.
