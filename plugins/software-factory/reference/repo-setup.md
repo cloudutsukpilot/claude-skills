@@ -46,7 +46,7 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `base_branch` | `main` | Branch jobs start from and PRs target. |
 | `concurrency` | `2` | Jobs `/factory run` works on at once. |
 | `max_rounds` | `3` | Build rounds (gate + QA + review) before the job goes to you. A failed gate, failed QA or review changes each use one. |
-| `models` | intake, spec, builder, resolver, approver: `opus`; qa, insights: `sonnet` | Model per fixed role. |
+| `models` | intake, spec-writer, spec-critic, builder, resolver, approver: `opus`; qa, insights: `sonnet` | Model per fixed role (`models.spec-critic` is the spec critic of complex jobs). |
 | `routing` | low: code `sonnet`; medium: code `sonnet`; high: code `opus` | Code reviewer's model by intake's risk rating. |
 | `surface_reviewers` | ui: `sonnet`, security: `opus`, infra: `opus`, docs: `sonnet` | Reviewer that joins when intake flags that surface. |
 | `always_reviewers` | `[]` | Surfaces reviewed on every job, e.g. `["docs"]` in a repo whose rules ask for doc updates with every change. |
@@ -61,6 +61,11 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `memory.enabled` | `true` | After the reviews pass, the insights step records the job's lessons in `docs/memory/` (one commit on its branch), and intake and the builder get a "Before you start" checklist from it (memory-format.md). `false` turns both off. |
 | `memory.budget_lines` | `120` | Lines each memory file may have; over it, the least used and oldest entries are dropped. |
 | `memory.checklist_max` | `8` | Most entries a "Before you start" checklist lists. |
+| `tiers.enabled` | `true` | Complexity tiers (plugin README, "Complexity tiers"). `false` runs every job as `standard`, whatever the hint and intake say. |
+| `tiers.default` | `standard` | The tier of a job whose feature has no `complexity:` hint and whose intake.md has no `TIER:` line. |
+| `tiers.quick.reviewers` | `["code"]` | The lenses a quick job may get: code always, and of the surfaces intake flagged only these. `always_reviewers` still apply. |
+| `tiers.complex.critic_rounds` | `1` | Passes of the spec critic on a complex job; each `REVISE` gets one revision of the spec, and the spec after the last revision goes to the build. `0` skips the critic. |
+| `tiers.complex.reviewers` | `[]` | Lenses every complex job gets on top of the routed ones, e.g. `["security"]`. |
 | `copilot.models` | `{}` | For jobs whose coding tool is GitHub Copilot CLI: the job's model names (`opus`, `sonnet`) mapped to Copilot model ids, passed as `--model`. Empty keeps Copilot's default model. |
 | `copilot.step_timeout_minutes` | `60` | A copilot step without a recovery timeout (intake, spec, reviewers, insights, approver) is stopped after this and retried. |
 | `recovery.retries` | `3` | Retries of a failed agent step (rate limit, API or connection error, no output file) before the job goes to `needs-human`. |

@@ -154,7 +154,8 @@ class Resolution(unittest.TestCase):
 
 class CopilotCommand(unittest.TestCase):
     def test_agent_files(self):
-        for role in ("intake", "spec-writer", "builder", "qa", "resolver", "reviewer", "insights", "approver"):
+        for role in ("intake", "spec-writer", "spec-critic", "builder", "qa", "resolver", "reviewer", "insights",
+                     "approver"):
             text = factory.render_copilot_agent(role)
             meta = factory.frontmatter(text)
             self.assertEqual(meta["name"], f"software-factory-{role}")
@@ -169,7 +170,7 @@ class CopilotCommand(unittest.TestCase):
         self.assertIn("no shell", factory.render_copilot_agent("intake"))
         with TemporaryDirectory() as t:
             folder = factory.render_copilot_agents(Path(t))
-            self.assertEqual(len(list(folder.glob("software-factory-*.agent.md"))), 8)
+            self.assertEqual(len(list(folder.glob("software-factory-*.agent.md"))), 9)
 
     def test_command_line(self):
         with TemporaryDirectory() as t, mock.patch.object(factory, "REPO", Path(t)):

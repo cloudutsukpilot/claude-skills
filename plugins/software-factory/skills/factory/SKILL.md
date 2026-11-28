@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready) go through intake → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
+description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready) go through intake (which picks a complexity tier: quick skips the spec writer, complex adds a spec critic) → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
 ---
 
 # Factory
@@ -25,8 +25,10 @@ Reference, read when needed: `$PLUGIN/reference/feature-format.md` (the queue's 
 ```
 feature (docs/features/NNN-slug.md, status: ready on the base branch)
   → intake ──NEEDS-INFO→ needs-info (you answer) ──REJECT→ rejected
-  ▼ ACCEPT: risk + surfaces → reviewers routed, worktree created
-  → spec-writer → spec.md
+  ▼ ACCEPT: risk + surfaces + TIER → reviewers routed, worktree created
+  │ quick:    factory.py writes a short spec.md (intake's criteria, else Done when) → builder; code lens only
+  → spec-writer → spec.md                                       (standard and complex)
+  │ complex:  → spec-critic → critique.md ──REVISE→ spec-writer revises once (## Critique) → builder
   → builder → commits, build.md          ◄────────────────┐
   → [script] push + draft PR                              │
   → gate: .factory/checks.sh, protected paths, conflicts ─FAIL┤
@@ -44,6 +46,7 @@ feature (docs/features/NNN-slug.md, status: ready on the base branch)
 |---|---|---|---|
 | intake | `software-factory:intake` | `models.intake` | `intake.md` |
 | spec | `software-factory:spec-writer` | `models.spec-writer` | `spec.md` |
+| critique (complex tier) | `software-factory:spec-critic` | `models.spec-critic` | `critique.md` |
 | build | `software-factory:builder` | `models.builder` | commits + `build.md` |
 | qa | `software-factory:qa` | `models.qa` | `round-N/qa.md` (+ screenshots) |
 | resolve | `software-factory:resolver` | `models.resolver` | the merge commit (+ fixes) + `resolve.md` |
@@ -55,15 +58,19 @@ If the Agent tool lists the plugin's agents under different names, use the liste
 agent. Pass `model` from the job (`factory.py status <job>` prints `models` and `reviewers`).
 
 **Every agent prompt** is the output of `factory.py prompt <job> <role>` (role: `intake`, `spec-writer`,
-`builder`, `qa`, `resolver`, `reviewer`, `insights`, `approver`), followed by one line for the step. For intake and
+`spec-critic`, `builder`, `qa`, `resolver`, `reviewer`, `insights`, `approver`), followed by one line for the step. For intake and
 the builder the output can run past the paths line: a **Before you start** block (lessons from `docs/memory/`
-that match the feature, also written to `checklist.md`); for QA, a **Feature sub-tasks** list. Pass the whole
+that match the feature, also written to `checklist.md`); for QA, a **Feature sub-tasks** list. The paths line
+also carries `Tier:` once intake has decided it, `Complexity hint:` for intake, and `References:` / `Images:` (the
+files and images the feature points at) for intake, the spec writer, the spec critic and the builder. Pass the whole
 output, then the step line:
 
 | Role | Line after the paths |
 |---|---|
 | intake | `Decide on this feature.` |
 | spec-writer | `Write the spec.` |
+| spec-writer, after a critique | `Revise the spec. Reason: critique.md.` |
+| spec-critic | `Critique the spec (pass k).` (k = the job's `critique.passes` + 1) |
 | builder, first round | `Build round 1.` |
 | builder, later round | `Build round N+1. Reason: <gate failed / qa failed / review changes> in round-N` (or `Reason: feedback-k.md.`) |
 | builder, after a timeout | `Build round N+1 again. Reason: stopped for taking too long; your last state is in round-N+1/timeout-builder-k.md.` |
@@ -118,13 +125,15 @@ opened or merged (a file path on the branch), or for a feature on the base branc
 
 1. `factory.py check <feature>`. It checks the fixed rules (frontmatter, `status: ready`, non-empty
    **What**, **Why** and **Done when**, a `component:` that exists in `docs/project.yaml`, the shape of
-   `phase:`, `subtasks:` and `agent:` when present, the repo set up for the factory) and prints `problems:`, an
-   `agent:` line (the coding tool and where it comes from), a `folder:` and a `prompt:` line. If it lists problems,
+   `phase:`, `subtasks:`, `agent:` and `complexity:` when present, that every `references:` entry and every image
+   the feature links or keeps in `docs/features/assets/NNN-*` exists, the repo set up for the factory) and prints
+   `problems:`, an `agent:` line (the coding tool and where it comes from), a `complexity:` line (the hint, if any),
+   a `references:` count, a `folder:` and a `prompt:` line. If it lists problems,
    report them and stop.
 2. Spawn intake with the `prompt:` line followed by `Check this feature.` It writes `intake.md` in that
    folder; no job is created.
-3. Report from the first line of `intake.md`: `ACCEPT` → ready, with its `## Scope` and `## Assumptions`
-   in a few lines; `NEEDS-INFO` → the `## Questions`, to answer in the feature file (usually **What**,
+3. Report from the first line of `intake.md`: `ACCEPT` → ready, with its `## Scope`, its `TIER:` (and `## Tier`
+   when it differs from the hint) and `## Assumptions` in a few lines; `NEEDS-INFO` → the `## Questions`, to answer in the feature file (usually **What**,
    **Done when** or **Notes**), then check again; `REJECT` → the reason.
 
 ### /factory run [<feature>]
@@ -218,10 +227,21 @@ doesn't justify the move: re-run that agent once with the refusal quoted; if it 
 the job and tell the user.
 
 - **intake**: spawn intake. Read the first line of `intake.md`:
-  `ACCEPT` → `factory.py advance <job> spec`; `NEEDS-INFO` → `factory.py advance <job> needs-info` and tell the user
+  `ACCEPT` → `factory.py advance <job> spec`. It records intake's tier and prints where the job went: `spec`, or
+  `build (tier quick: …)` for a quick job, whose short spec.md `factory.py` wrote (no spec writer: run it from
+  **build**). A `REFUSED:` about the tier (quick for a job that isn't low risk, a changed hint without a `## Tier`
+  reason, quick with no criteria) follows the refusal rule above; `NEEDS-INFO` → `factory.py advance <job> needs-info` and tell the user
   the questions (the `## Questions` section); `REJECT` → `factory.py advance <job> rejected` and tell the user
   why.
-- **spec**: spawn spec-writer, then `factory.py advance <job> build`.
+- **spec**: spawn spec-writer (`Write the spec.`, or `Revise the spec. Reason: critique.md.` when the job came
+  back from **critique**), then `factory.py advance <job> build`. It prints `build`, or `critique` for a complex job
+  whose spec the critic hasn't seen yet. After a revision it refuses a spec.md without a `## Critique` line per
+  finding (`- S-1 addressed: …` / `- S-1 not taken: …`): run the spec writer once more with the refusal quoted.
+- **critique** (complex tier): spawn the spec critic (`factory.py prompt <job> spec-critic`, then `Critique the spec
+  (pass k).`, model `models.spec-critic`). Then `factory.py critique-done <job>`: `CRITIQUE: REVISE` → **spec** (the
+  spec writer's one revision round with critique.md), `CRITIQUE: OK` → **build**. After the last pass
+  (`tiers.complex.critic_rounds`, default 1) the revised spec goes straight to the build. A `REFUSED:` (no verdict,
+  findings not `- S-1 [gap] …`) follows the rule above.
 - **build**: spawn builder (first round, or later with the reason). Then read the first line of
   `build.md`: `STATUS: READY` → `factory.py advance <job> gate` (pushes and opens the draft PR; refused when
   build.md doesn't answer every item of `checklist.md` under `## Before you start`);
@@ -262,7 +282,7 @@ the job and tell the user.
 
 ## 3a. Recovery: failed and stuck agent steps
 
-An agent step is one agent run: intake, spec-writer, builder, qa, resolver, `reviewer:<lens>` (one per lens),
+An agent step is one agent run: intake, spec-writer, spec-critic, builder, qa, resolver, `reviewer:<lens>` (one per lens),
 insights, approver.
 Recovery keeps a rate limit or a hung builder from ending a job, and `factory.py` records every attempt in the
 job's history (`factory.py status <job>`, entries with `event`).

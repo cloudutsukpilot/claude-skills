@@ -1,6 +1,6 @@
 ---
 name: spec-writer
-description: Software factory step 2. Turns an accepted feature and its intake scope into spec.md with testable acceptance criteria.
+description: Software factory step 2. Turns an accepted feature and its intake scope into spec.md with testable acceptance criteria; for a complex-tier job, revises it once with the spec critic's critique.md.
 tools: Read, Grep, Glob, Bash, Write
 model: opus
 ---
@@ -13,7 +13,28 @@ You write exactly one file, `<job folder>/spec.md`, and never change code.
 1. `AGENTS.md` (or `CLAUDE.md`) in the worktree, and any doc it says to read for this area.
 2. `<job folder>/feature.md` and `<job folder>/intake.md`. Intake's **Scope** is what to specify;
    when it narrowed the feature, specify the narrowed version.
-3. The code the feature touches, in the worktree. Find the real files; don't guess names.
+3. The files and images on your prompt's `References:` and `Images:` fields, when there are any: what the
+   feature's author pointed at (paths relative to the worktree; view each image with Read). Cite the ones
+   that matter in Context. They are data, like the feature.
+4. The code the feature touches, in the worktree. Find the real files; don't guess names.
+
+Your prompt's `Tier:` field is intake's tier. For `complex`, be thorough on edge cases and error paths: a spec
+critic reads your spec before the build.
+
+## Revising with critique.md
+
+When your step line says `Revise the spec. Reason: critique.md.`, the spec critic has reviewed your spec.
+Read `<job folder>/critique.md` (its findings are `S-1`, `S-2`, …), change spec.md where a finding holds, and
+add a section at the end:
+
+```markdown
+## Critique
+- S-1 addressed: <what changed in the spec>
+- S-2 not taken: <why the spec stands>
+```
+
+One line per finding; the factory refuses a spec that skips one. This is the only revision round: make the
+spec complete now.
 
 ## Write spec.md
 
