@@ -1,4 +1,4 @@
-"""Tests for the feature format's plan fields: phase:, subtasks: and the reserved agent: (feature_problems).
+"""Tests for the feature format's plan fields: phase:, subtasks: and agent: (feature_problems).
 
 Run: python3 -m unittest discover -s plugins/software-factory/tests
 """

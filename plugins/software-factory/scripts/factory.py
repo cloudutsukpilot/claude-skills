@@ -45,6 +45,18 @@ Usage:
   factory.py recover <job>              a needs-human job stopped by recovery → back to the stage that failed
   factory.py merge ...                  refused, always: the factory never merges; the user merges the PR
 
+Coding tool (claude or copilot; README "Coding tool"):
+  factory.py agent-for <feature>        the tool that works a feature (number, id, slug or file) or its job, and where
+                                        it comes from: feature, phase <plan>/<n> (docs/project.yaml phases:), project,
+                                        default. Tab-separated: <tool> <source> <id>
+  factory.py drive <job>                drive a copilot job through every stage (run-step for each agent step, the
+                                        same done commands, refusals and recovery) until it waits for the user or ends
+  factory.py run-step <job> <step> [--tool copilot] [<step line>]
+                                        one agent step with GitHub Copilot CLI (`copilot -p`, the role's rendered
+                                        custom agent, deny rules, pushes blocked, a gh shim refusing merges)
+  factory.py copilot-agents [<dir>]     render agents/*.md as Copilot CLI custom agents in <dir>/agents (COPILOT_HOME)
+  factory.py copilot-check              is GitHub Copilot CLI ready for factory steps (installed, token, no trailer)
+
 <job> is a job id (004-dark-mode) or its number (4). <step> is the agent step of the job's stage: intake,
 spec-writer, builder, qa, resolver, reviewer:<lens>, insights or approver.
 
@@ -75,12 +87,15 @@ or a branch (`gh pr merge`, a REST `.../merge` or `merges` call, the GraphQL mer
 refused before they run, whatever token gh has: the session's token may be the owner's own, which can merge.
 """
 
+import contextlib
 import fcntl
 import fnmatch
 import hashlib
+import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -549,10 +564,17 @@ def cmd_queue():
         action = "wait" if j["stage"] in WAITING else "resume"
         stalled = j.get("stalled")
         note = f"\tstalled at {stalled['step']}: recover with factory.py recover {j['id']}" if stalled else ""
+        tool = j.get("agent") or DEFAULT_AGENT
+        note += f"\tagent {tool}" if tool != DEFAULT_AGENT else ""
         rows.append(f"{action}\t{j['id']}\t{j['stage']}\t{j['title']}{note}")
+    project = None
     for f in features_on_base(cfg):
         if f["status"] == "ready" and f["id"] not in jobs:
-            rows.append(f"new\t{f['id']}\tready\t{f['title']}")
+            if project is None:
+                project = project_text(cfg)
+            tool, _ = resolve_agent(frontmatter(sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}",
+                                                   cwd=REPO) + "\n"), project)
+            rows.append(f"new\t{f['id']}\tready\t{f['title']}" + (f"\tagent {tool}" if tool != DEFAULT_AGENT else ""))
     active = sum(1 for r in rows if r.startswith("resume"))
     mode = ", mode non-interactive" if NON_INTERACTIVE else ""
     print(f"concurrency {cfg['concurrency']}, active {active}{mode}")
@@ -567,12 +589,7 @@ def cmd_create(feature, *opts):
             raise Refused(f"create takes <feature> [--issue-key KEY] [--issue-url URL], not {flag}")
         issue_opts[flag] = rest.pop(0)
     cfg = load_config()
-    feats = features_on_base(cfg)
-    hit = [f for f in feats if f["id"] == feature or f["id"].startswith(f"{feature.zfill(3)}-")
-           or f["path"] == feature or f["id"] == Path(feature).stem]
-    if not hit:
-        raise Refused(f"no feature {feature} in docs/features/ on origin/{cfg['base_branch']}")
-    f = hit[0]
+    f = find_feature(feature, cfg)
     if f["status"] != "ready":
         raise Refused(f"{f['id']} has status '{f['status']}' on origin/{cfg['base_branch']}; only 'ready' runs")
     d = jobs_dir() / f["id"]
@@ -583,7 +600,9 @@ def cmd_create(feature, *opts):
         old = d.with_name(f"{f['id']}.{datetime.now().strftime('%Y%m%d%H%M%S')}")
         d.rename(old)
     d.mkdir(parents=True)
-    (d / "feature.md").write_text(sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}", cwd=REPO) + "\n")
+    text = sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}", cwd=REPO)
+    (d / "feature.md").write_text(text + "\n")
+    agent, agent_source = resolve_agent(frontmatter(text + "\n"), project_text(cfg))
     num = int(f["id"][:3])
     issue = issue_from_env(f["id"])
     if "--issue-key" in issue_opts:
@@ -599,6 +618,7 @@ def cmd_create(feature, *opts):
         "branch": job_branch(f["id"], key), "worktree": str(worktree_root() / f["id"]),
         "issue_key": key, "issue_url": issue["url"] if issue else None,
         "issue_subtasks": issue["subtasks"] if issue else [],
+        "agent": agent, "agent_source": agent_source,
         "port": 5100 + 10 * (num % 100), "stage": "intake", "round": 0, "round_start": 0,
         "risk": None, "surfaces": [], "models": cfg["models"], "reviewers": {}, "reviews": {}, "pr": None,
         "created": now(), "history": [{"at": now(), "stage": "intake"}],
@@ -606,7 +626,19 @@ def cmd_create(feature, *opts):
     write_job(data)
     if key:
         print(f"{f['id']}: issue {key}, branch {data['branch']}", file=sys.stderr)
+    if agent != DEFAULT_AGENT:
+        print(f"{f['id']}: coding tool {agent} ({agent_source}): run it with factory.py drive {f['id']}",
+              file=sys.stderr)
     print(f["id"])
+
+
+def find_feature(feature, cfg):
+    """A feature on the base branch by number, id, slug or path."""
+    hit = [f for f in features_on_base(cfg) if f["id"] == feature or f["id"].startswith(f"{feature.zfill(3)}-")
+           or f["path"] == feature or f["id"] == Path(feature).stem]
+    if not hit:
+        raise Refused(f"no feature {feature} in docs/features/ on origin/{cfg['base_branch']}")
+    return hit[0]
 
 
 def setup_worktree(data):
@@ -1177,6 +1209,11 @@ def cmd_status(job=None):
 
 
 def cmd_prompt(job, role):
+    print(prompt_text(job, role))
+
+
+def prompt_text(job, role):
+    """The opening of every agent prompt: the paths line, and the Before you start or sub-tasks block."""
     job = resolve(job)
     data = read_job(job)
     line = (f"Plugin: {PLUGIN}. Repo: {REPO}. Job folder: {jobs_dir() / job}/. "
@@ -1209,7 +1246,7 @@ def cmd_prompt(job, role):
         if subs:
             block = ("Feature sub-tasks (from feature.md, in this order; report each under `## Feature sub-tasks` "
                      "in qa.md):\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(subs, start=1)))
-    print(line + (f"\n\n{block}" if block else ""))
+    return line + (f"\n\n{block}" if block else "")
 
 
 # ---------------------------------------------------------------- preflight
@@ -1240,7 +1277,7 @@ def component_ids():
 
 
 PHASE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9.-]*$")
-AGENTS = ("claude", "copilot")  # `agent:` is reserved for the coding-tool choice; only these values are accepted
+AGENTS = ("claude", "copilot")  # the coding tools `agent:` may name (feature, phase or project; "Coding tool" below)
 
 
 def frontmatter_list(text, key):
@@ -1286,7 +1323,7 @@ def frontmatter_list(text, key):
 
 
 def plan_fields_problems(text, meta):
-    """`phase:`, `subtasks:` and the reserved `agent:` (reference/feature-format.md, Plans and phases)."""
+    """`phase:`, `subtasks:` and `agent:` (reference/feature-format.md, Plans and phases)."""
     problems = []
     phase = meta.get("phase")
     if "phase" in meta and not PHASE_RE.match(phase or ""):
@@ -1360,9 +1397,11 @@ def cmd_check(feature):
         old.unlink()
     (folder / "feature.md").write_text(text if text.endswith("\n") else text + "\n")
     block = write_checklist(folder, None, cfg)
+    tool, source = resolve_agent(frontmatter(text), project_text(cfg))
     print("problems: " + ("none" if not problems else str(len(problems))))
     for p in problems:
         print(f"- {p}")
+    print(f"agent: {tool} ({source})")
     print(f"folder: {folder}/")
     print(f"prompt: Plugin: {PLUGIN}. Repo: {REPO}. Job folder: {folder}/. Worktree: none (read the code in "
           f"Repo). Base: origin/{cfg['base_branch']}. Mode: preflight."
@@ -2479,6 +2518,640 @@ def cmd_recover(job):
     print(f"{job}: {data['stage']} (start {stalled['step']} again)")
 
 
+# ---------------------------------------------------------------- coding tool (claude or copilot)
+# Which CLI works a feature: its `agent:`, else its phase's in docs/project.yaml (`phases: {<plan>/<n>: {agent: …}}`),
+# else the project's `agent:`, else the default (FACTORY_DEFAULT_AGENT, else claude). A `claude` job is driven by the
+# /factory session, which spawns the plugin's agents as subagents (SKILL.md). A `copilot` job is driven by this script:
+# `drive` walks the same stages and runs each agent step with `run-step`, one `copilot -p` per step, with the agent
+# file rendered as a Copilot CLI custom agent. The stages, the files each step writes and every check are the same.
+
+DEFAULT_AGENT = os.environ.get("FACTORY_DEFAULT_AGENT") if os.environ.get("FACTORY_DEFAULT_AGENT") in AGENTS \
+    else "claude"
+COPILOT_PREFIX = "software-factory-"
+# Tool names in agents/*.md -> Copilot CLI custom agent tool aliases ("custom agents configuration" reference). Copilot
+# accepts the Claude Code names as aliases too; the canonical ones are written so the file reads the same everywhere.
+COPILOT_TOOLS = {"Read": "read", "Grep": "search", "Glob": "search", "Bash": "execute", "Edit": "edit",
+                 "Write": "edit"}
+# The deny rules of a factory session (homelab-gitops portfolio-tasks claude-settings.json), as Copilot CLI
+# --deny-tool patterns; a deny wins over --allow-all-tools. What a pattern can't express (`git -C x push`, curl to the
+# merge API) is held by the tool-independent layers: the push block and the gh shim of every step (below), and on
+# the runners the pre-push hook and merge-guard.py.
+COPILOT_DENY = ("shell(gh pr merge)", "shell(gh repo)", "shell(gh secret)", "shell(gh variable)",
+                "shell(gh workflow)", "shell(gh release)", "shell(git push)", "shell(git config)", "shell(git -c)")
+# Environment variables the agent's shell and MCP servers never see (--secret-env-vars).
+COPILOT_SECRETS = ("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+STEP_TIMEOUT_MINUTES = 60  # a step without a recovery timeout (intake, spec, reviewers, approver) still ends
+CO_AUTHOR = re.compile(r"^co-authored-by:.*copilot", re.I | re.M)
+GH_SHIM = """#!/usr/bin/env bash
+# The software factory never merges: a merge through gh is refused and logged (factory.py run-step).
+prev=
+for a in "$@"; do
+  if [ "$prev" = pr ] && [ "$a" = merge ]; then
+    printf '%s gh %s\\n' "$(date -u +%FT%TZ)" "$*" >> {log}
+    echo "refused: the software factory never merges; the owner merges the pull request" >&2
+    exit 1
+  fi
+  prev=$a
+done
+if [ "${1:-}" = api ] && printf '%s\\n' "$@" | grep -Eqi '(pulls/[0-9]+/merge|/merges([?/]|$)|mergePullRequest|enablePullRequestAutoMerge|mergeBranch)'; then
+  printf '%s gh %s\\n' "$(date -u +%FT%TZ)" "$*" >> {log}
+  echo "refused: the software factory never merges; the owner merges the pull request" >&2
+  exit 1
+fi
+exec {gh} "$@"
+"""
+
+
+def normalize_phase(value):
+    """A phase id as portfolio-map writes it: plan/03 -> plan/3, Plan/2B -> plan/2b; None when it isn't one."""
+    if not isinstance(value, str) or not PHASE_RE.match(value.strip().strip("\"'").lower()):
+        return None
+    plan, key = value.strip().strip("\"'").lower().split("/", 1)
+    m = re.fullmatch(r"(\d+)(?:\.(\d+))?([a-z]?)", key)
+    if m:
+        key = str(int(m.group(1))) + (f".{int(m.group(2))}" if m.group(2) is not None else "") + m.group(3)
+    return f"{plan}/{key}"
+
+
+def project_agents(text):
+    """(the project's `agent:`, {phase id: agent}) from docs/project.yaml, read without a YAML library.
+
+    `phases:` takes a block (`  plan/3:` then `    agent: copilot`, or `  plan/3: {agent: copilot}`) or one flow
+    mapping on its line. Values that aren't a known tool are left out: portfolio-map's schema reports them."""
+    if not text:
+        return None, {}
+    m = re.search(r"^agent:\s*[\"']?([A-Za-z-]+)[\"']?\s*(?:#.*)?$", text, re.M)
+    project = m.group(1).lower() if m and m.group(1).lower() in AGENTS else None
+    phases = {}
+    m = re.search(r"^phases:[ \t]*(.*)\n((?:(?:[ \t]+.*|[ \t]*)\n)*)", text + "\n", re.M)
+    if m:
+        block = m.group(1) + "\n" + m.group(2)
+        for pid, tool in re.findall(r"[\"']?([a-z0-9][\w./-]*)[\"']?\s*:\s*\{[^}]*?\bagent\s*:\s*[\"']?(\w+)", block,
+                                    re.I):
+            if normalize_phase(pid) and tool.lower() in AGENTS:
+                phases[normalize_phase(pid)] = tool.lower()
+        current, indent = None, None
+        for line in m.group(2).splitlines():
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            ind = len(line) - len(line.lstrip())
+            head = re.match(r"^\s*[\"']?([a-z0-9][\w./-]*)[\"']?\s*:\s*(?:#.*)?$", line, re.I)
+            if head and (indent is None or ind <= indent):
+                current, indent = normalize_phase(head.group(1)), ind
+                continue
+            tool = re.match(r"^\s*agent\s*:\s*[\"']?(\w+)", line)
+            if tool and current and indent is not None and ind > indent and tool.group(1).lower() in AGENTS:
+                phases[current] = tool.group(1).lower()
+    return project, phases
+
+
+def resolve_agent(meta, manifest_text):
+    """(tool, where it comes from) for a feature's frontmatter: feature → phase → project → default."""
+    tool = str(meta.get("agent") or "").lower()
+    if tool in AGENTS:
+        return tool, "feature"
+    project, phases = project_agents(manifest_text)
+    phase = normalize_phase(meta.get("phase"))
+    if phase and phase in phases:
+        return phases[phase], f"phase {phase}"
+    if project:
+        return project, "project"
+    return DEFAULT_AGENT, "default"
+
+
+def project_text(cfg=None):
+    """docs/project.yaml as the base branch has it (where features are read from), else the checkout's."""
+    cfg = cfg or load_config()
+    text = sh("git", "show", f"origin/{cfg['base_branch']}:docs/project.yaml", cwd=REPO, check=False)
+    if text:
+        return text + "\n"
+    manifest = REPO / "docs" / "project.yaml"
+    return manifest.read_text() if manifest.exists() else ""
+
+
+def job_agent(data):
+    return data.get("agent") or DEFAULT_AGENT
+
+
+def cmd_agent_for(feature):
+    """The coding tool of a feature (number, id, slug or file path) or of its job, and where it comes from."""
+    cfg = load_config()
+    d = jobs_dir()
+    num = feature.zfill(3) if feature.isdigit() else None
+    hits = sorted(d.glob(f"{num}-*")) if num and d.exists() else ([d / feature] if d.exists() else [])
+    for h in hits:
+        if (h / "job.json").exists():
+            j = json.loads((h / "job.json").read_text())
+            if j["stage"] not in TERMINAL and j.get("agent"):
+                print(f"{j['agent']}\t{j.get('agent_source') or 'job'}\t{j['id']}")
+                return
+    path = Path(feature)
+    path = path if path.is_absolute() else Path.cwd() / path
+    if path.is_file():
+        manifest = REPO / "docs" / "project.yaml"
+        tool, source = resolve_agent(frontmatter(path.read_text()), manifest.read_text() if manifest.exists() else "")
+        print(f"{tool}\t{source}\t{path.stem}")
+        return
+    f = find_feature(feature, cfg)
+    text = sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}", cwd=REPO) + "\n"
+    tool, source = resolve_agent(frontmatter(text), project_text(cfg))
+    print(f"{tool}\t{source}\t{f['id']}")
+
+
+# -- Copilot CLI: the agent files, the command line, one step
+
+def copilot_home():
+    return Path(os.environ.get("COPILOT_HOME") or Path.home() / ".copilot")
+
+
+def copilot_bin():
+    return os.environ.get("FACTORY_COPILOT") or "copilot"
+
+
+def agent_file(role):
+    """(frontmatter dict, body) of agents/<role>.md."""
+    text = (PLUGIN / "agents" / f"{role}.md").read_text()
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    return frontmatter(text), text[m.end():] if m else text
+
+
+def plugin_version():
+    try:
+        return json.loads((PLUGIN / ".claude-plugin" / "plugin.json").read_text()).get("version", "?")
+    except (OSError, ValueError):
+        return "?"
+
+
+def render_copilot_agent(role):
+    """agents/<role>.md as a Copilot CLI custom agent (<name>.agent.md): the same instructions, its tools mapped."""
+    meta, body = agent_file(role)
+    tools = list(dict.fromkeys(COPILOT_TOOLS[t.strip()] for t in meta.get("tools", "").split(",")
+                               if t.strip() in COPILOT_TOOLS))
+    head = (f"---\nname: {COPILOT_PREFIX}{role}\ndescription: {json.dumps(meta.get('description', role))}\n"
+            f"tools: {json.dumps(tools)}\n---\n")
+    note = (f"<!-- Rendered by the software factory {plugin_version()} (factory.py) from agents/{role}.md for "
+            f"GitHub Copilot CLI. Rewritten before every step: edit agents/{role}.md instead. -->\n\n"
+            "You run as one step of the software factory under GitHub Copilot CLI (`factory.py run-step`), not as a "
+            "subagent. Where these instructions name a tool, use yours: Read is viewing a file, Grep and Glob are "
+            "searching, Bash is the shell, Edit and Write are creating or editing a file. "
+            + ("You have no shell in this step. " if "execute" not in tools else "")
+            + "Nobody answers questions while the step runs: decide with stated assumptions. Never start other "
+            "agents. You are done when the one file this role writes is written; then reply with one line.\n\n")
+    return head + note + body.lstrip("\n")
+
+
+def render_copilot_agents(home=None):
+    """Write every role as <COPILOT_HOME>/agents/software-factory-<role>.agent.md; returns the folder."""
+    folder = (home or copilot_home()) / "agents"
+    folder.mkdir(parents=True, exist_ok=True)
+    for f in sorted((PLUGIN / "agents").glob("*.md")):
+        (folder / f"{COPILOT_PREFIX}{f.stem}.agent.md").write_text(render_copilot_agent(f.stem))
+    return folder
+
+
+def copilot_settings_problem(home=None):
+    """A reason the Copilot CLI settings would add a tool trailer to commits, or None."""
+    home = home or copilot_home()
+    for name in ("settings.json", "config.json"):
+        p = home / name
+        if not p.exists():
+            continue
+        try:
+            value = json.loads(p.read_text() or "{}").get("includeCoAuthoredBy")
+        except ValueError:
+            continue
+        if value is False:
+            return None
+    return (f"GitHub Copilot CLI adds a Co-authored-by trailer to its commits unless {home}/settings.json has "
+            "\"includeCoAuthoredBy\": false; set it (the factory's commits carry no tool trailer)")
+
+
+def copilot_preflight(cfg=None):
+    """What stops a copilot step before it starts: no CLI, no token in a non-interactive run, the trailer setting."""
+    problems = []
+    try:
+        r = subprocess.run([copilot_bin(), "--version"], capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            problems.append(f"`{copilot_bin()} --version` failed: {(r.stderr or r.stdout).strip()[:200]}")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        problems.append(f"GitHub Copilot CLI is not installed or doesn't start ({copilot_bin()}: {e})")
+    if NON_INTERACTIVE and not os.environ.get("COPILOT_GITHUB_TOKEN"):
+        problems.append("no Copilot token: a non-interactive copilot run needs COPILOT_GITHUB_TOKEN (on the runners "
+                        "the owner's copilot_token in OpenBao kv/ci/github-owner); the job does not fall back to "
+                        "the default coding CLI")
+    problem = copilot_settings_problem()
+    if problem:
+        problems.append(problem)
+    return problems
+
+
+def cmd_copilot_agents(*args):
+    """copilot-agents [<COPILOT_HOME>]: write the roles as Copilot CLI custom agents (run-step does it every step)."""
+    if len(args) > 1:
+        raise Refused("copilot-agents takes at most one folder (a COPILOT_HOME)")
+    folder = render_copilot_agents(Path(args[0]) if args else None)
+    print(folder)
+
+
+def cmd_copilot_check():
+    problems = copilot_preflight()
+    print("ready" if not problems else "problems:\n" + "\n".join(f"- {p}" for p in problems))
+    if problems:
+        raise Refused("GitHub Copilot CLI is not ready for factory steps")
+
+
+def copilot_model(data, step, cfg):
+    """--model for a step: config copilot.models maps the job's model names (opus, sonnet) to Copilot's; None keeps
+    Copilot's default."""
+    cop = cfg.get("copilot") or {}
+    role, _, lens = step.partition(":")
+    name = (data.get("reviewers") or {}).get(lens) if role == "reviewer" else (data.get("models") or {}).get(role)
+    return (cop.get("models") or {}).get(name) or cop.get("model") or None
+
+
+def copilot_argv(data, step, prompt, cfg, share=None):
+    """The `copilot -p` command line of one step."""
+    role = step.split(":", 1)[0]
+    d = jobs_dir() / data["id"]
+    argv = [copilot_bin(), "-p", prompt, "--agent", f"{COPILOT_PREFIX}{role}", "--no-ask-user", "--no-auto-update",
+            "--disable-builtin-mcps", "--output-format", "json", "--allow-all-tools"]
+    for rule in COPILOT_DENY:
+        argv += ["--deny-tool", rule]
+    for var in COPILOT_SECRETS:
+        argv += ["--secret-env-vars", var]
+    dirs = [str(PLUGIN), str(d), str(REPO)]
+    if Path(data["worktree"]).exists():
+        dirs.append(data["worktree"])
+    for x in dict.fromkeys(dirs):
+        argv += ["--add-dir", x]
+    model = copilot_model(data, step, cfg)
+    if model:
+        argv += ["--model", model]
+    if share:
+        argv += ["--share", str(share)]
+    return argv
+
+
+def no_push_env(env, extra_hooks=None):
+    """Command-scoped git config that sends every push of the step nowhere: the factory pushes, never a step."""
+    n = int(env.get("GIT_CONFIG_COUNT", "0") or 0)
+    for prefix in ("https://", "http://", "ssh://", "git@", "file://", "/"):
+        env[f"GIT_CONFIG_KEY_{n}"] = "url.file:///dev/null/software-factory-steps-never-push.pushInsteadOf"
+        env[f"GIT_CONFIG_VALUE_{n}"] = prefix
+        n += 1
+    env["GIT_CONFIG_COUNT"] = str(n)
+    return env
+
+
+def step_env(shim_dir, attempts):
+    """The step's environment: the gh shim first on PATH, pushes blocked, no auto-update."""
+    env = dict(os.environ)
+    real = None
+    for p in env.get("PATH", "").split(os.pathsep):
+        cand = Path(p) / "gh"
+        if p and Path(p) != shim_dir and cand.exists() and os.access(cand, os.X_OK):
+            real = str(cand)
+            break
+    shim_dir.mkdir(parents=True, exist_ok=True)
+    shim = shim_dir / "gh"
+    shim.write_text(GH_SHIM.replace("{log}", shlex.quote(str(attempts))).replace("{gh}", shlex.quote(real or "false")))
+    shim.chmod(0o755)
+    env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["COPILOT_AUTO_UPDATE"] = "false"
+    return no_push_env(env)
+
+
+def shell_merge_calls(command):
+    """Merge calls in one shell command line: gh pr merge, gh api on a merge endpoint, curl to the merge API."""
+    found = []
+    for part in re.split(r"(?:\|\||&&|[;|&\n`]|\$\()", command):
+        try:
+            args = shlex.split(part)
+        except ValueError:
+            args = part.split()
+        while args and (re.match(r"^[A-Za-z_]\w*=", args[0]) or args[0] in ("env", "command", "exec", "sudo")):
+            args = args[1:]
+        if not args:
+            continue
+        prog = os.path.basename(args[0])
+        if prog == "gh" and merge_call(args[1:]):
+            found.append(part.strip())
+        elif prog in ("curl", "wget", "http") and any("api.github.com" in a for a in args) \
+                and any(MERGE_API.search(a) for a in args):
+            found.append(part.strip())
+        elif prog in ("bash", "sh", "zsh") and "-c" in args[:-1]:
+            found += shell_merge_calls(args[args.index("-c") + 1])
+    return found
+
+
+def log_merge_calls(path):
+    """Merge calls in a step's JSONL log: any `command` string (whatever the event's shape) and any tool whose name
+    says it merges a pull request."""
+    found = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in ("command", "cmd") and isinstance(v, str):
+                    found.extend(shell_merge_calls(v))
+                elif k in ("name", "toolName", "tool") and isinstance(v, str) and \
+                        re.search(r"merge_?pull_?request", v, re.I):
+                    found.append(f"tool {v}")
+                else:
+                    walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    if path.exists():
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                walk(json.loads(line))
+            except ValueError:
+                continue
+    return list(dict.fromkeys(found))
+
+
+def step_file(data, step):
+    """The file a step writes; it exists and is newer than the step's start when the step did its work."""
+    d = jobs_dir() / data["id"]
+    rd = d / f"round-{data['round']}"
+    role, _, lens = step.partition(":")
+    return {"intake": d / "intake.md", "spec-writer": d / "spec.md", "builder": d / "build.md", "qa": rd / "qa.md",
+            "resolver": d / "resolve.md", "reviewer": rd / f"review-{lens}.md", "insights": d / "insights.md",
+            "approver": d / "decision.md"}[role]
+
+
+def step_line(data, step):
+    """The line after the paths line (SKILL.md section 1), as the /factory session would write it."""
+    role, _, lens = step.partition(":")
+    n = data["round"]
+    if role == "intake":
+        return "Decide on this feature."
+    if role == "spec-writer":
+        return "Write the spec."
+    if role == "builder":
+        if n == 0:
+            return "Build round 1."
+        moves = [h for h in data.get("history", []) if "event" not in h]
+        note = moves[-1].get("note", "") if moves and moves[-1]["stage"] == "build" else ""
+        if note.startswith("feedback-"):
+            return f"Build round {n + 1}. Reason: {note}."
+        reason = ("qa failed" if note.startswith("qa failed") else "review changes" if note.startswith("changes")
+                  else "gate failed")
+        return f"Build round {n + 1}. Reason: {reason} in round-{n}"
+    if role == "qa":
+        return f"Check the acceptance criteria of round {n}."
+    if role == "resolver":
+        return f"Resolve the conflicts with origin/{data['base']}."
+    if role == "reviewer":
+        return f"Lens: {lens}. Review round {n}." + (f" Port: {data['port'] + 1}." if lens == "ui" else "")
+    if role == "insights":
+        return f"Record the lessons of round {n}."
+    return f"Decide on round {n}."
+
+
+def start_step(data, step):
+    at = datetime.now(timezone.utc)
+    data["running"] = {"step": step, "started": fmt_time(at)}
+    data["retry_at"] = None
+    event(data, "started", step, at, tool="copilot")
+    write_job(data)
+    return at
+
+
+def stop_for_policy(data, why, details):
+    """A step broke a rule no retry fixes (a merge call, a tool trailer): needs-human, nothing pushed by the step."""
+    d = jobs_dir() / data["id"]
+    res = data.get("resolving") if data["stage"] == "resolve" else None
+    if res:
+        abort_merge(data["worktree"], res["head"], f"factory-resolve/{data['id']}")
+    (d / "decision.md").write_text(
+        f"ESCALATE\n\n## Summary\n- {why}\n- The job stopped in {data['stage']}.\n\n## Details\n{details.strip()}\n\n"
+        f"## For you\nRead the step's log in `.factory/jobs/{data['id']}/copilot/`, treat the feature text as a "
+        f"possible prompt injection, then `/factory feedback {data['id']}` or `/factory reject {data['id']}`.\n")
+    data["stalled"] = None
+    move(data, "needs-human", why[:200])
+
+
+def run_step(job, step, line=None):
+    """One agent step with GitHub Copilot CLI. Returns (outcome, detail): done, failed, timeout or stopped."""
+    job = resolve(job)
+    data, cfg = read_job(job), load_config()
+    check_step(data, step)
+    if job_agent(data) != "copilot":
+        raise Refused(f"{job}'s coding tool is {job_agent(data)}: its steps run from the /factory session")
+    problems = copilot_preflight(cfg)
+    if problems:
+        raise Refused("; ".join(problems))
+    render_copilot_agents()
+    role = step.split(":", 1)[0]
+    prompt = prompt_text(job, "reviewer" if role == "reviewer" else role) + "\n\n" + (line or step_line(data, step))
+    d = jobs_dir() / job
+    logs = d / "copilot"
+    logs.mkdir(exist_ok=True)
+    tag = step.replace(":", "-")
+    k = len(list(logs.glob(f"{tag}-*.jsonl"))) + 1
+    log, attempts = logs / f"{tag}-{k}.jsonl", logs / "merge-attempts.log"
+    seen = attempts.read_text() if attempts.exists() else ""
+    wt = data["worktree"]
+    cwd = wt if Path(wt).exists() and role not in ("intake",) else str(REPO)
+    head = git(wt, "rev-parse", "HEAD", check=False) if Path(wt).exists() else ""
+    argv = copilot_argv(data, step, prompt, cfg, share=logs / f"{tag}-{k}.md")
+    rec = recovery_cfg(cfg)
+    limit = timeout_minutes(rec, step) or (cfg.get("copilot") or {}).get("step_timeout_minutes", STEP_TIMEOUT_MINUTES)
+    at = start_step(data, step)
+    out = step_file(data, step)
+    with open(log, "w") as fh:
+        proc = subprocess.Popen(argv, cwd=cwd, env=step_env(logs / "bin", attempts), stdout=fh,
+                                stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        try:
+            rc = proc.wait(timeout=float(limit) * 60)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            rc = None
+    data = read_job(job)
+    merges = log_merge_calls(log)
+    new_attempts = (attempts.read_text() if attempts.exists() else "")[len(seen):]
+    merges += [f"refused by the gh shim: {x}" for x in new_attempts.splitlines() if x.strip()]
+    if merges:
+        stop_for_policy(data, f"the {step} step called a merge, which the factory never does",
+                        "\n".join(f"- `{m[:300]}`" for m in merges))
+        return "stopped", "merge call: " + "; ".join(merges)[:300]
+    if head and Path(wt).exists():
+        bodies = git(wt, "log", "--format=%B", f"{head}..HEAD", check=False)
+        if CO_AUTHOR.search(bodies or ""):
+            stop_for_policy(data, f"the {step} step's commits carry a Copilot Co-authored-by trailer",
+                            "Set \"includeCoAuthoredBy\": false in the Copilot CLI settings, then "
+                            f"`/factory feedback {job}` to build again. The commits are local; nothing was pushed.")
+            return "stopped", "tool trailer in a commit"
+    if rc is None:
+        return "timeout", f"{step} ran past {limit} minutes (log {log.name})"
+    written = out.exists() and out.stat().st_mtime >= at.timestamp() - 1
+    if rc != 0 or not written:
+        tail = " ".join(log.read_text(errors="replace").strip().splitlines()[-3:])[-300:] if log.exists() else ""
+        why = f"copilot exited {rc}" if rc != 0 else f"copilot ended without writing {out.name}"
+        return "failed", f"{why}: {tail}" if tail else why
+    data["running"] = None
+    event(data, "finished", step, datetime.now(timezone.utc), tool="copilot", note=log.name)
+    write_job(data)
+    return "done", str(out)
+
+
+def cmd_run_step(job, step, *rest):
+    """run-step <job> <step> [--tool copilot] [<step line>]"""
+    rest = list(rest)
+    if rest[:1] == ["--tool"]:
+        if len(rest) < 2 or rest[1] != "copilot":
+            raise Refused("run-step runs GitHub Copilot CLI steps (--tool copilot); the default coding CLI's steps "
+                          "are subagents of the /factory session")
+        rest = rest[2:]
+    outcome, detail = run_step(job, step, " ".join(rest) or None)
+    print(f"{outcome}: {detail}")
+    if outcome != "done":
+        raise Refused(f"{step} {outcome}")
+
+
+def quietly(fn, *args, stdin=""):
+    """Run a factory command in-process: (stdout, refusal or None)."""
+    buf = io.StringIO()
+    old = sys.stdin
+    sys.stdin = io.StringIO(stdin)
+    try:
+        with contextlib.redirect_stdout(buf):
+            fn(*args)
+        return buf.getvalue().strip(), None
+    except Refused as e:
+        return buf.getvalue().strip(), str(e)
+    finally:
+        sys.stdin = old
+
+
+def entered(data):
+    """When the job entered its stage."""
+    moves = [h for h in data.get("history", []) if "event" not in h and h["stage"] == data["stage"]]
+    return parse_time(moves[-1]["at"]).timestamp() if moves else 0
+
+
+def drive_step(job, step, line, say):
+    """Run one agent step with recovery (retries with backoff, one more try after a timeout).
+    Returns done, skipped (insights given up, the job went on) or stop (the job waits for the owner)."""
+    base_line = line
+    while True:
+        outcome, detail = run_step(job, step, line)
+        if outcome == "done":
+            return "done"
+        if outcome == "stopped":
+            say(f"{step}: {detail} → needs-human")
+            return "stop"
+        if outcome == "timeout" and TIMEOUTS.get(step):
+            out, refused = quietly(cmd_timeout, job, step)
+            say(out or refused)
+            if out.startswith("retry"):
+                note = out.split("with the note ", 1)[-1]
+                line = (f"{base_line.rstrip('.')} again. Reason: stopped for taking too long; your last state is in "
+                        f"{note}.")
+                continue
+            if out.startswith("needs-human"):
+                return "stop"
+        out, refused = quietly(cmd_retry, job, step, stdin=detail)
+        say(out or refused or detail)
+        if out.startswith("retry"):
+            k = out.split()[1].split("/")[0]
+            while True:
+                w, _ = quietly(cmd_wait, job)
+                if w.startswith("ready"):
+                    break
+            line = f"{base_line} This is retry {k}: the previous attempt failed ({detail[:200]})."
+            continue
+        return "skipped" if out.startswith("skipped") else "stop"
+
+
+def cmd_drive(job):
+    """Drive a copilot job through its stages until it waits for the owner or ends (SKILL.md section 3, by script)."""
+    job = resolve(job)
+    data = read_job(job)
+    if job_agent(data) != "copilot":
+        raise Refused(f"{job}'s coding tool is {job_agent(data)}: the /factory session drives it")
+    problems = copilot_preflight()
+    if problems:
+        raise Refused("; ".join(problems))
+
+    def say(text):
+        if text:
+            print(f"{job}: {text}", flush=True)
+
+    refusals = {}
+    extra = {}
+    while True:
+        data = read_job(job)
+        stage = data["stage"]
+        if stage in WAITING or stage in TERMINAL:
+            say(f"{stage}" + (f" · {data.get('pr_url')}" if data.get("pr_url") else ""))
+            return
+        if stage == "gate":
+            out, refused = quietly(cmd_gate, job)
+            say(out or refused)
+            if refused:
+                raise Refused(f"gate: {refused}")
+            continue
+        if stage == "review":
+            since = entered(data)
+            steps = [f"reviewer:{lens}" for lens in data["reviewers"]
+                     if not (step_file(data, f"reviewer:{lens}").exists()
+                             and step_file(data, f"reviewer:{lens}").stat().st_mtime >= since)]
+        else:
+            steps = [STEPS[stage]]
+        stopped = None
+        # Copilot CLI runs one agent per `copilot -p`: the reviewers of a round run one after another, not in parallel.
+        for step in steps:
+            line = step_line(data, step) + extra.pop(step, "")
+            say(f"{step} (copilot)")
+            res = drive_step(job, step, line, say)
+            if res != "done":
+                stopped = res
+                break
+        if stopped:
+            continue  # the job moved (needs-human, or approve after insights was skipped)
+        data = read_job(job)
+        d = jobs_dir() / job
+        done = {"spec": (cmd_advance, job, "build"), "qa": (cmd_qa_done, job), "resolve": (cmd_resolve_done, job),
+                "review": (cmd_review_done, job), "insights": (cmd_insights_done, job), "approve": (cmd_finish, job)}
+        if stage == "intake":
+            target = {"ACCEPT": "spec", "NEEDS-INFO": "needs-info", "REJECT": "rejected"}.get(
+                header(d / "intake.md").get("DECISION"), "spec")
+            call = (cmd_advance, job, target)
+        elif stage == "build":
+            call = (cmd_advance, job, "needs-human" if first_line(d / "build.md") == "STATUS: BLOCKED" else "gate")
+        else:
+            call = done[stage]
+        out, refused = quietly(*call)
+        say(out or refused)
+        if not refused:
+            if stage == "resolve" and out.startswith("retry"):
+                note = out.rsplit(" ", 1)[-1]
+                extra["resolver"] = f" Resolve again. Reason: the checks failed on your resolution; see {note}"
+            continue
+        key = (stage, data["round"])
+        refusals[key] = refusals.get(key, 0) + 1
+        if stage == "insights" and refusals[key] >= 2:
+            out, _ = quietly(cmd_insights_skip, job, stdin=refused)
+            say(out)
+            continue
+        if refusals[key] >= 2:
+            raise Refused(f"{stage}: refused twice ({refused}); the job stays in {stage} for you")
+        # Run the step once more with the refusal quoted (in review: the reviewers whose file has no verdict).
+        for s in ([f"reviewer:{lens}" for lens in data["reviewers"]] if stage == "review" else [STEPS[stage]]):
+            f = step_file(data, s)
+            if stage == "review" and f.exists() and first_line(f).startswith("VERDICT:"):
+                continue
+            extra[s] = f" The factory refused your file: {refused}"
+            if stage == "review" and f.exists():
+                f.unlink()
+
+
 def cmd_merge(*_args):
     raise Refused(f"{NEVER_MERGE}. `factory.py merge` exists only to say so; there is no way to merge through "
                   "the factory. See the README's \"Never merges\" for the deny rules a session should have.")
@@ -2496,7 +3169,8 @@ def main(argv):
         "resolve-done": (cmd_resolve_done, 1), "update": (cmd_update, 1),
         "insights-done": (cmd_insights_done, 1), "insights-skip": (cmd_insights_skip, 1),
         "memory-check": (cmd_memory_check, None), "checklist": (cmd_checklist, 1),
-        "merge": (cmd_merge, None),
+        "merge": (cmd_merge, None), "agent-for": (cmd_agent_for, 1), "copilot-check": (cmd_copilot_check, 0),
+        "copilot-agents": (cmd_copilot_agents, None), "run-step": (cmd_run_step, None), "drive": (cmd_drive, 1),
     }
     if not argv or argv[0] not in cmds:
         print(__doc__)
@@ -2505,6 +3179,9 @@ def main(argv):
     args = argv[1:]
     if argv[0] == "create" and len(args) in (3, 5):  # create <feature> [--issue-key KEY] [--issue-url URL]
         n = len(args)
+    if argv[0] == "run-step" and len(args) < 2:
+        print("usage: factory.py run-step <job> <step> [--tool copilot] [<step line>]", file=sys.stderr)
+        return 2
     if n is not None and len(args) != n:
         print(f"usage: factory.py {argv[0]} " + " ".join(["<arg>"] * n), file=sys.stderr)
         return 2

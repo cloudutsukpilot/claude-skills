@@ -240,6 +240,51 @@ created; a malformed key is ignored with a warning. No key is ever written to th
 `.github/actions/portfolio-tasks`), and when a job started before its feature reached Jira, portfolio-map adds the
 key to the PR title on its next sync.
 
+### Coding tool: Claude Code or GitHub Copilot CLI
+
+Each feature is worked by one coding tool, `claude` (Claude Code, the default) or `copilot` (GitHub Copilot CLI). The
+first of these that is set decides:
+
+1. the feature's `agent:` (front matter);
+2. its phase's, in `docs/project.yaml`: `phases: {<plan slug>/<n>: {agent: copilot}}` (the phase id is the feature's
+   `phase:`);
+3. the project's `agent:` in `docs/project.yaml`;
+4. `FACTORY_DEFAULT_AGENT`, else `claude`.
+
+`factory.py agent-for <feature>` prints the tool and where it comes from (tab-separated: `copilot`, `phase plan/2`, `001-dark-mode`). The
+tool is recorded in `job.json` when the job is created, so a job keeps its tool; `queue` marks the rows of a copilot
+job or feature with `agent copilot`, and `check` prints an `agent:` line.
+
+**A `claude` job** runs as before: the `/factory` session spawns the plugin's agents as subagents.
+
+**A `copilot` job** is driven by `factory.py drive <job>`, which walks the same stages as the session (SKILL.md
+section 3) and runs each agent step with `factory.py run-step <job> <step> --tool copilot`:
+
+- `agents/<role>.md` is rendered as a Copilot CLI custom agent, `$COPILOT_HOME/agents/software-factory-<role>.agent.md`
+  (default `~/.copilot`): the same instructions, a short note on Copilot's tool names, and the role's tools mapped to
+  Copilot's (`Read` → `read`, `Grep`/`Glob` → `search`, `Bash` → `execute`, `Edit`/`Write` → `edit`; intake still has
+  no shell). `factory.py copilot-agents [<dir>]` renders them by hand.
+- One `copilot -p "<prompt>" --agent software-factory-<role>` per step: the prompt is `factory.py prompt` plus the
+  step line, with `--no-ask-user`, `--no-auto-update`, `--disable-builtin-mcps`, `--output-format json`,
+  `--allow-all-tools` (a non-interactive run denies anything it would ask about), the deny rules as `--deny-tool`
+  (`shell(gh pr merge)`, `shell(gh repo|secret|variable|workflow|release)`, `shell(git push)`, `shell(git config)`,
+  `shell(git -c)`), `--secret-env-vars` for the tokens, and `--add-dir` for the plugin, the repo, the job folder and
+  the worktree only (paths and URLs stay checked: never `--yolo`). `copilot.models` in `.factory/config.json` maps
+  the job's model names to Copilot's; empty keeps Copilot's default.
+- Around every step, whatever the tool does: a `gh` shim first on `PATH` that refuses and logs a merge, git config
+  for the step's process that sends every push nowhere (`factory.py` pushes, outside the step), and after the step a
+  scan of its JSONL log (`.factory/jobs/<job>/copilot/<step>-k.jsonl`, transcript `-k.md`) for any merge call. A
+  merge call, or a commit with a Copilot `Co-authored-by` trailer, stops the job at `needs-human`.
+- The done commands, refusals (the step runs once more with the refusal quoted), retries with backoff and timeouts
+  are the ones the session uses; `drive` prints one line per move and stops when the job waits for you or ends.
+- `factory.py copilot-check` (and every `drive` and `run-step`) checks first: the CLI starts, a non-interactive run
+  has `COPILOT_GITHUB_TOKEN` (no fallback to Claude Code), and Copilot's settings have
+  `"includeCoAuthoredBy": false`.
+
+What Copilot CLI can't do the same way: the reviewers of a round run **one after another**, not in parallel (one
+agent per `copilot -p`); `drive` runs one job, so run one `drive` per job for several. The readiness check
+(`/factory check`) keeps using the session's intake. Sources and what is assumed: `reference/copilot-cli.md`.
+
 ### Unattended runs (CI)
 
 With `FACTORY_NON_INTERACTIVE=1`, `/factory run` never asks or waits: each agent's prompt says
@@ -253,13 +298,14 @@ intake's questions come while you can still answer them in the feature file. The
 
 | Piece | Path | Job |
 |---|---|---|
-| Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script |
+| Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script; for a copilot job, `factory.py drive` |
 | Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `insights.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder, the resolver and insights also commit) |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
 | Memory format | `reference/memory-format.md`, `templates/memory/*.md` | `docs/memory/` files and entries, the budget, the checklist matching, the insights step |
 | Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
 | Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `memory`, `recovery` |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_memory.py`, `tests/test_issue_keys.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md: `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Copilot CLI notes | `reference/copilot-cli.md` | What the copilot path relies on, with sources |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`): `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
@@ -322,7 +368,8 @@ An unattended session should also deny `Bash(git push:*)` (the agents never push
 job's branch from its own process, which the rules don't see). The homelab's `portfolio-tasks` workflow
 (homelab-gitops, ADR 0128) adds three more layers around the session: a `gh` wrapper that refuses merges,
 a pre-push hook that allows only the job's branch, and a check after the run that fails it when the session
-log has any merge call, refused or not.
+log has any merge call, refused or not. A copilot step gets the same rules as Copilot CLI `--deny-tool` patterns,
+plus the gh shim, the push block and the log scan of *Coding tool* above, on any machine.
 
 ## Cost
 

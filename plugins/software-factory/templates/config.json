@@ -40,6 +40,10 @@
     "budget_lines": 120,
     "checklist_max": 8
   },
+  "copilot": {
+    "models": {},
+    "step_timeout_minutes": 60
+  },
   "recovery": {
     "retries": 3,
     "backoff_minutes": [1, 5, 15],

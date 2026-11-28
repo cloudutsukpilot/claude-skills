@@ -48,7 +48,7 @@ Optional. Pointers: files, earlier PRs, constraints, things not to touch.
 | `plugins` | no | Extra Claude Code plugins a CI run loads for this feature, as a list (`[interactive-diagrams]`). The CI workflow loads only plugins its profile allows. |
 | `phase` | no | The plan phase this feature delivers, as `<plan slug>/<phase number>`: `plan/11`, `blog-ux/2`. See *Plans, phases and sub-tasks*. |
 | `subtasks` | no | The feature's sub-tasks, as a list of strings. Without it, the bullets under `## Done when` are the sub-tasks. |
-| `agent` | no | **Reserved** for the coding tool that works this feature (`claude` or `copilot`). Accepted with those values; nothing uses it yet. |
+| `agent` | no | The coding tool that works this feature: `claude` (Claude Code, the default) or `copilot` (GitHub Copilot CLI). Without it the feature takes its phase's tool (`phases: {<plan>/<n>: {agent: …}}` in `docs/project.yaml`), else the project's (`agent:` there), else `claude`. `factory.py agent-for <feature>` prints the tool and where it comes from; a copilot job is driven by `factory.py drive` (README, *Coding tool*). |
 
 A `## Work log` section is **reserved**: a later version writes a summary there of each terminal session
 on the feature (the request, what changed, the steps and their results). The factory ignores it, and so do
