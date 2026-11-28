@@ -37,7 +37,9 @@ ESCALATE if any fails, or if the change:
 - touches auth, permissions, secrets, or who can reach what;
 - changes deploy, CI or hosting config, or anything that deploys when merged (any `escalate_paths`);
 - migrates data or a schema, deletes or recreates infrastructure, or adds a dependency;
-- rests on an Assumption in the spec that is really the user's product decision.
+- rests on an Assumption in the spec that is really the user's product decision;
+- was run as `Tier: quick` (fewer reviewers, no spec writer) but grew past it: more than a few files, a new
+  dependency, or a surface intake didn't flag. Say which tier it needed.
 
 ## Write decision.md
 

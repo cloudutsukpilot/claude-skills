@@ -6,10 +6,12 @@ feature ends as a reviewed pull request. **The factory never merges**: you read 
 or send feedback for another round.
 
 ```
-docs/features/NNN-slug.md (status: ready)
+docs/features/NNN-slug.md (status: ready; complexity hint, references, images in docs/features/assets/)
   ┆ docs/memory/ lessons that match it → "Before you start" checklist for intake and the builder
-  → intake      worth building? at what scope? risk + surfaces      (or asks you, or rejects)
-  → spec-writer spec.md with checkable acceptance criteria
+  → intake      worth building? at what scope? risk + surfaces + tier (or asks you, or rejects)
+  ├ quick:      [script] short spec.md from intake's criteria or Done when; no spec-writer, code lens only
+  → spec-writer spec.md with checkable acceptance criteria               (standard, complex)
+  ├ complex:    spec-critic → critique.md → spec-writer revises once → builder
   → builder     commits in its own worktree, build.md               ◄──────────┐
   → [script]    push factory/NNN-slug, open a draft PR                         │
   → gate        your .factory/checks.sh, protected paths, merge conflicts ─FAIL┤
@@ -73,6 +75,35 @@ and opens a PR with them. See [reference/repo-setup.md](reference/repo-setup.md)
 Only features with `status: ready` **on the base branch** run, so queuing a feature is a reviewed
 change too. The file format is in [reference/feature-format.md](reference/feature-format.md).
 
+### Complexity tiers: quick, standard, complex
+
+Not every feature needs the same process. A feature may carry a hint, `complexity: quick | standard | complex` in
+its front matter (its author's guess, or portfolio-map's *Add feature…* wizard); **intake decides** the tier, writes
+it as `TIER:` in `intake.md` with a `## Tier` reason, and may override the hint when the code says otherwise (the
+reason is then required). `factory.py advance <job> spec` records `tier`, `tier_source` (`intake`, `hint`,
+`default` or `config`) and `tier_reason` in `job.json`. Without a hint or a `TIER:` line the job is
+`tiers.default` (`standard`).
+
+| Tier | What changes |
+|---|---|
+| `quick` | No spec writer. Intake adds a numbered `## Acceptance criteria` to `intake.md` (or the feature's `## Done when` bullets are used), and `factory.py` writes a short `spec.md` from it and intake's Scope, then moves the job straight to `build`. Only the code lens reviews it (`tiers.quick.reviewers`; `always_reviewers` still apply). QA still exercises every criterion, and the approver escalates a quick job that grew past its tier. A quick tier needs `RISK: low` and no `security` surface: intake choosing it otherwise is refused, and a quick *hint* on such a job runs as `standard`. |
+| `standard` | The flow above, unchanged. |
+| `complex` | After the spec writer, the `spec-critic` agent (`agents/spec-critic.md`, `models.spec-critic`, Opus) reads `spec.md` against the feature, intake's Scope and the code, and writes `critique.md`: `CRITIQUE: OK` or `REVISE`, with findings `- S-1 [gap\|untestable\|edge-case\|assumption] … Fix: …`. On `REVISE` the spec writer gets **one** revision round and answers each finding under `## Critique` in `spec.md` (`- S-1 addressed: …` / `- S-1 not taken: …`); `advance` refuses a revision that skips one. Then the build. `tiers.complex.critic_rounds` (1) bounds the passes, and `tiers.complex.reviewers` adds lenses. |
+
+The critique stage is internal: the published status shows it as `spec` (description `spec · critique`), and the
+status JSON carries an optional `tier`. A copilot job's `drive` follows the same tiers.
+
+### References and images
+
+A feature can point at files: `references:` in its front matter, a list of repo paths, folders and globs
+(`src/board/*.tsx`), and images kept next to it in `docs/features/assets/NNN-<name>.png` (`.jpg`, `.jpeg`, `.gif`,
+`.webp`, `.svg`), or linked in its text as `![sketch](assets/014-board.png)`. Intake, the spec writer, the spec
+critic and the builder get them on their paths line (`References: …. Images: ….`) and read them; images are viewed
+as images. `job.json` keeps them as `references` and `images`. `/factory check` refuses an entry that isn't a
+relative repo path or matches no file, a linked image that isn't in the repo, and a non-image in
+`docs/features/assets/` named for the feature. The format is in
+[reference/feature-format.md](reference/feature-format.md).
+
 ### Job status on the pull request
 
 Job state in `.factory/jobs/` lives on the machine that ran the job, so a run on a CI runner loses it.
@@ -95,7 +126,8 @@ also publishes the job's status on that PR, so a board (portfolio-map, a phone) 
 
 `stage` is one of `intake`, `spec`, `build`, `gate`, `resolve`, `qa`, `review`, `approver`, `needs-info`,
 `needs-human`, `done`, `rejected` (`approve` is published as `approver`, `recommended` as `done`, and the
-insights step as `review`, with the description `review · insights`, since 0.9.0). `resolve`
+insights step as `review`, with the description `review · insights`, since 0.9.0; the spec critic's `critique` as
+`spec`, with `spec · critique`, since 0.12.0). `resolve`
 (since 0.8.0) means the conflict resolver is working on the branch; a reader that doesn't know a stage should show
 it as `gate`.
 `round` is the round being built or judged, and `max_rounds` the round the job goes to you at (it grows
@@ -108,7 +140,8 @@ QA has run or when it is off; it is `null` without a spec. `outcome` is `null`,
 Since 0.10.0 the JSON may also carry three optional fields (the schema stays `factory-status/v1`; a reader that
 doesn't know them ignores them): `issue_key` (the Jira issue the job works, below) and, once QA has reported the
 feature's sub-tasks, `subtasks_done` (the 1-based indices of the feature's sub-tasks that the newest `qa.md` ticks)
-and `subtasks_total`. A reader must not take a missing `subtasks_done` as "none done".
+and `subtasks_total`. A reader must not take a missing `subtasks_done` as "none done". Since 0.12.0 it may carry
+`tier` (`quick`, `standard` or `complex`) once intake has decided it.
 
 Publishing uses `gh api` (the `gh` login, or `GH_TOKEN`) and is best effort: a failure prints a warning
 and never fails the job. Turn it off with `"publish_status": false` in `.factory/config.json`;
@@ -299,17 +332,18 @@ intake's questions come while you can still answer them in the feature file. The
 | Piece | Path | Job |
 |---|---|---|
 | Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script; for a copilot job, `factory.py drive` |
-| Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `insights.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder, the resolver and insights also commit) |
+| Agents | `agents/intake.md`, `spec-writer.md`, `spec-critic.md` (complex tier), `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `insights.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder, the resolver and insights also commit) |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
 | Memory format | `reference/memory-format.md`, `templates/memory/*.md` | `docs/memory/` files and entries, the budget, the checklist matching, the insights step |
-| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
-| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `memory`, `recovery` |
+| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; the tier decision, the quick spec and the critique check; references and images (recorded at `create`, validated by `check`); worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
+| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `memory`, `tiers`, `recovery` |
 | Copilot CLI notes | `reference/copilot-cli.md` | What the copilot path relies on, with sources |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`): `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py`, `tests/test_tiers.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`), the complexity tiers (the decision, the quick spec, the critique round, routing, references and images, and each tier through both the session's commands and `drive`): `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
-- Job state: `<repo>/.factory/jobs/<job>/` (`job.json`, `feature.md`, `intake.md`, `spec.md`,
+- Job state: `<repo>/.factory/jobs/<job>/` (`job.json`, `feature.md`, `intake.md`, `spec.md` (written by
+  `factory.py` for a quick job), `critique.md` and older `critique-k.md` (complex),
   `build.md`, `round-N/checks.md`, `round-N/qa.md` and its screenshots, `round-N/review-<lens>.md`, any
   `round-N/timeout-<step>-k.md`, `checklist.md`, `insights.md` (and `insights-checks.md` when its commit was dropped), `decision.md`; after a conflict `resolve-context.md`, `resolve.md` (older ones
   `resolve-k.md`), any `resolve-checks-k.md`, and `decision-before-update.md` when an update failed).
@@ -374,6 +408,7 @@ plus the gh shim, the push block and the log scan of *Coding tool* above, on any
 ## Cost
 
 Every job runs several agents on your Claude plan: intake, spec, builder and approver on Opus by
-default, QA and the code reviewer on Sonnet (Opus for high risk), plus one reviewer per flagged lens, and the
+default (a quick job skips the spec writer and most reviewers; a complex one adds the spec critic, Opus, and a
+second spec-writer run), QA and the code reviewer on Sonnet (Opus for high risk), plus one reviewer per flagged lens, and the
 resolver (Opus) only when a branch conflicts with its base, and one insights run (Sonnet) per job that passes review. Start
 with `concurrency: 1`, read every PR, and lower the models in `.factory/config.json` for small repos.

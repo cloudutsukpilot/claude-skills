@@ -2,6 +2,38 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.12.0 — 2026-11-29
+
+- Complexity tiers: `quick`, `standard`, `complex`. A feature may carry `complexity:` in its front matter (a hint);
+  intake decides the tier (`TIER:` in `intake.md`, with a `## Tier` reason, required when it overrides the hint),
+  and `advance <job> spec` records `tier`, `tier_source` and `tier_reason` in `job.json`. Without either, the job is
+  `tiers.default` (`standard`); older intake.md files without `TIER:` keep working.
+- Quick: no spec writer. `factory.py` writes a short `spec.md` from intake's numbered `## Acceptance criteria`, else
+  the feature's `## Done when`, and moves the job from intake straight to `build`. Only the code lens reviews it
+  (`tiers.quick.reviewers`, `always_reviewers` still apply); QA still runs every criterion. Quick needs `RISK: low`
+  and no `security` surface: refused when intake chose it, downgraded to standard when it was only the hint (also
+  when there are no criteria to write the spec from). The approver escalates a quick job that grew past its tier.
+- Complex: a new `spec-critic` agent (`agents/spec-critic.md`, `models.spec-critic`, Opus) reviews `spec.md` after
+  the spec writer and writes `critique.md` (`CRITIQUE: OK | REVISE`, findings `- S-1 [gap|untestable|edge-case|
+  assumption] … Fix: …`), checked by `factory.py critique-done`. On `REVISE` the spec writer gets one revision
+  round (`Revise the spec. Reason: critique.md.`) and answers each finding under `## Critique`; `advance … build`
+  refuses a revision that skips one. `tiers.complex.critic_rounds` (1) bounds the passes (older critiques are kept
+  as `critique-k.md`), `tiers.complex.reviewers` adds lenses. New internal stage `critique`, published as `spec`
+  (`spec · critique`).
+- References and images: `references:` in the front matter (repo paths, folders, globs) and images in
+  `docs/features/assets/NNN-<name>.<ext>` or linked in the feature's text are recorded at `create` (`references`,
+  `images` in `job.json`) and passed to intake, the spec writer, the spec critic and the builder on the paths
+  line (`References: …. Images: ….`). `/factory check` validates them (relative repo paths that match a file,
+  linked images present, only images in `assets/`) and prints `complexity:` and `references:` lines.
+- Both orchestration paths follow the tier: SKILL.md section 3 and the copilot `drive` loop (a `spec-critic`
+  Copilot agent is rendered with the others).
+- Status: `factory-status/v1` gains an optional `tier`. Additive: the schema name is unchanged.
+- Config: `tiers.enabled`, `tiers.default`, `tiers.quick.reviewers`, `tiers.complex.critic_rounds`,
+  `tiers.complex.reviewers`, `models.spec-critic`.
+- Tests: `tests/test_tiers.py` (the decision and its refusals, the quick spec, routing per tier, the critique
+  format and answers, references and images, and each tier on a real git repo through the session's commands and
+  through `drive` with a stub `copilot`).
+
 ## software-factory 0.11.0 — 2026-11-29
 
 - Coding tool per feature: `claude` (Claude Code, the default) or `copilot` (GitHub Copilot CLI). `agent:` in a

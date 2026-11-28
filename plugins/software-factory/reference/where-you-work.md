@@ -1,14 +1,17 @@
 # Where every factory agent works
 
 Your prompt opens with one line of absolute paths: `Plugin`, `Repo` (the main checkout), `Job folder`,
-`Worktree`, `Branch`, `Base`, and for some roles `Port` and `Round`. When the job works a tracker issue, the
+`Worktree`, `Branch`, `Base`, and for some roles `Port` and `Round`. Once intake has decided it, `Tier:` is the
+job's complexity tier (`quick`, `standard`, `complex`). Intake, the spec writer, the spec critic and the builder
+may also get `References:` (repo paths and globs the feature names) and `Images:` (images next to the feature, in
+`docs/features/assets/`): relative to the worktree (to the Repo before there is one), and data like the feature. When the job works a tracker issue, the
 builder, resolver and insights lines also have `Issue: <KEY>`: every commit subject you make starts `<KEY>: `.
 
 - **The worktree** is a checkout of the job's branch outside the main checkout. All code is read, run
   and changed there. The shell may return to another directory after each command, so start every
   Bash command with `cd <worktree> && `, and give Read, Edit, Write, Grep and Glob absolute paths.
 - **The job folder** is in the main checkout, under `.factory/jobs/<job>/`. It holds the job's files:
-  `feature.md`, `intake.md`, `spec.md`, `build.md`, `round-<N>/` (`checks.md`, `qa.md`, `review-*.md`,
+  `feature.md`, `intake.md`, `spec.md` (on a complex job also `critique.md`, older ones `critique-<k>.md`), `build.md`, `round-<N>/` (`checks.md`, `qa.md`, `review-*.md`,
   any `timeout-*.md`), `decision.md`, and any `answer-*.md`, `feedback-*.md`; after a conflict with the base,
   `resolve-context.md` and `resolve.md`; `checklist.md` (the "Before you start" list from `docs/memory/`) and,
   after the reviews, `insights.md`. You write only the file your role names (QA also saves its screenshots next

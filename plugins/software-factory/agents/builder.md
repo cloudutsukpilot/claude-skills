@@ -13,7 +13,11 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
 
 1. `AGENTS.md` (or `CLAUDE.md`) in the worktree: follow it, including its setup for a fresh checkout
    (install dependencies) the first time.
-2. `<job folder>/spec.md`: the acceptance criteria are your test plan.
+2. `<job folder>/spec.md`: the acceptance criteria are your test plan. With `Tier: quick` on your prompt line
+   the spec is short (the factory wrote it from intake's criteria): read `<job folder>/intake.md` too, and keep
+   the change as small as the tier says; if it turns out bigger, say so in build.md's Summary.
+   The files and images on the `References:` and `Images:` fields, when there are any, are what the feature's
+   author pointed at (paths relative to the worktree; view images with Read).
 3. The **Before you start** list after your prompt's paths line, if there is one (the same items are in
    `<job folder>/checklist.md`): traps, files that change together and conventions that earlier jobs in this
    repo recorded in `docs/memory/`, picked because they match this feature's component or the files the spec

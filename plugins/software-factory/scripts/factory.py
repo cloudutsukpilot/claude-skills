@@ -20,6 +20,8 @@ Usage:
                                         back to where an update started, or needs-human (the merge is undone)
   factory.py update <job>               a recommended/needs-human job's PR: merge the base into its branch (resolver
                                         on a conflict), check, push, re-publish; the PR stays where it was
+  factory.py critique-done <job>        after the spec critic (complex tier): critique.md → spec (one revision round
+                                        with it) or build
   factory.py qa-done <job>              after the QA agent: round-N/qa.md → review, build or needs-human
   factory.py review-done <job>          after a review round: → insights (memory on), approve, build or needs-human
   factory.py insights-done <job>        after the insights agent: check docs/memory/ (format, budget), push its one
@@ -58,7 +60,7 @@ Coding tool (claude or copilot; README "Coding tool"):
   factory.py copilot-check              is GitHub Copilot CLI ready for factory steps (installed, token, no trailer)
 
 <job> is a job id (004-dark-mode) or its number (4). <step> is the agent step of the job's stage: intake,
-spec-writer, builder, qa, resolver, reviewer:<lens>, insights or approver.
+spec-writer, spec-critic, builder, qa, resolver, reviewer:<lens>, insights or approver.
 
 Memory (config `memory`, default on): each job's last step before the approver, `insights`, records what it learned in
 docs/memory/ (patterns.md, gotchas.md, co-changes.md) as one commit on the job's branch, so the lesson reaches the base
@@ -73,6 +75,12 @@ An issue key (Jira, portfolio-map's mirror; `create --issue-key`, else FACTORY_I
 FACTORY_ISSUE_FEATURE) is kept in job.json: the branch is factory/NNN-KEY-slug, the commits the script makes and the
 ones the builder, resolver and insights agents make start `KEY: ` (their prompt line says `Issue: KEY.`), the PR
 title starts `KEY `, the PR body links the issue, and the published status carries `issue_key`.
+
+Complexity tiers (config `tiers`): a feature's `complexity:` is a hint, intake decides (TIER: in intake.md). A quick
+job skips the spec writer (`advance <job> spec` writes a short spec.md from intake's acceptance criteria or the
+feature's Done when and moves it to build) and gets fewer reviewers; a complex one goes spec → critique (the spec
+critic's critique.md) → spec (one revision, answered under `## Critique`) → build. `references:` and the images in
+docs/features/assets/NNN-* reach intake, the spec writer, the critic and the builder on their paths line.
 
 FACTORY_NON_INTERACTIVE=1 (CI): nobody answers during the run. Every prompt line says `Mode: non-interactive`,
 and the agents decide with stated assumptions instead of stopping to ask.
@@ -106,9 +114,12 @@ PLUGIN = Path(__file__).resolve().parents[1]
 REVIEWERS = ("code", "security", "ui", "infra", "docs")
 
 TRANSITIONS = {
-    "intake": {"spec", "needs-info", "needs-human", "rejected"},
+    # intake → build only for a quick-tier job: factory.py writes its short spec.md, no spec-writer runs.
+    "intake": {"spec", "build", "needs-info", "needs-human", "rejected"},
     "needs-info": {"intake", "rejected"},
-    "spec": {"build", "needs-human", "rejected"},
+    # spec → critique for a complex-tier job (the spec critic reviews spec.md before the build).
+    "spec": {"build", "critique", "needs-human", "rejected"},
+    "critique": {"spec", "build", "needs-human", "rejected"},
     "build": {"gate", "needs-human", "rejected"},
     "gate": {"qa", "review", "build", "resolve", "needs-human", "rejected"},
     # resolve also goes back to the waiting stage an update started from (data["resolving"]["return_to"]).
@@ -127,8 +138,8 @@ NON_INTERACTIVE = os.environ.get("FACTORY_NON_INTERACTIVE") == "1"
 REQUIRED_SECTIONS = ("What", "Why", "Done when")
 WAITING = {"needs-info", "recommended", "needs-human"}
 # The agent step each stage runs; recovery (retry, timeout) applies to these. A review has one step per lens.
-STEPS = {"intake": "intake", "spec": "spec-writer", "build": "builder", "qa": "qa", "resolve": "resolver",
-         "review": "reviewer", "insights": "insights", "approve": "approver"}
+STEPS = {"intake": "intake", "spec": "spec-writer", "critique": "spec-critic", "build": "builder", "qa": "qa",
+         "resolve": "resolver", "review": "reviewer", "insights": "insights", "approve": "approver"}
 # Steps with a timeout, and the recovery key that holds it in minutes.
 TIMEOUTS = {"builder": "build_timeout_minutes", "qa": "qa_timeout_minutes", "resolver": "resolve_timeout_minutes"}
 # Resolver runs the gate may start in one round before a conflict goes to the builder as a plain gate failure
@@ -142,8 +153,11 @@ STATUS_SCHEMA = "factory-status/v1"
 STATUS_CONTEXT = "factory"
 # Internal stage -> published stage; the others are published as they are.
 # insights is published as review: it ends the review round, and readers of factory-status/v1 need no new stage.
-PUBLIC_STAGE = {"approve": "approver", "insights": "review", "recommended": "done", "merged": "done",
-                "closed": "rejected"}
+# critique is published as spec: the spec isn't settled until the critic's revision round is done.
+PUBLIC_STAGE = {"approve": "approver", "insights": "review", "critique": "spec", "recommended": "done",
+                "merged": "done", "closed": "rejected"}
+# Internal stages that share a published stage, named in the description (`spec · critique`).
+SUB_STAGE = ("insights", "critique")
 CURRENT = None  # the last job read, so a crash can be published on its PR
 
 # A tracker issue the job works (portfolio-map's Jira mirror): a Jira key such as PMAP-12. With one, the branch is
@@ -406,7 +420,7 @@ def trace_url(env):
 def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
     """The factory-status/v1 JSON for a job. Optional, additive fields (0.10.0): `issue_key` when the job works a
     tracker issue, and `subtasks_done` / `subtasks_total` (1-based indices into the feature's sub-tasks that the
-    newest qa.md ticks) once QA has reported them."""
+    newest qa.md ticks) once QA has reported them; `tier` (0.12.0) once intake has decided it."""
     stage = data["stage"]
     # While building, the round shown is the one being built; the gate counts it when it runs.
     rnd = data.get("round", 0) + (1 if stage == "build" else 0)
@@ -421,6 +435,8 @@ def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
     }
     if data.get("issue_key"):
         payload["issue_key"] = data["issue_key"]
+    if data.get("tier"):
+        payload["tier"] = data["tier"]
     if feature_subs and feature_subs.get("done") is not None:
         payload["subtasks_done"] = feature_subs["done"]
         payload["subtasks_total"] = feature_subs["total"]
@@ -439,7 +455,7 @@ def commit_state(data, crashed=False):
 
 
 def status_description(payload, crashed=False, internal=None):
-    stage = payload["stage"] + (" · insights" if internal == "insights" else "")
+    stage = payload["stage"] + (f" · {internal}" if internal in SUB_STAGE else "")
     parts = [stage, f"round {payload['round']}/{payload['max_rounds']}"]
     if payload["subtasks"]:
         parts.append(f"{payload['subtasks']['done']}/{payload['subtasks']['total']} subtasks")
@@ -602,7 +618,14 @@ def cmd_create(feature, *opts):
     d.mkdir(parents=True)
     text = sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}", cwd=REPO)
     (d / "feature.md").write_text(text + "\n")
-    agent, agent_source = resolve_agent(frontmatter(text + "\n"), project_text(cfg))
+    meta = frontmatter(text + "\n")
+    agent, agent_source = resolve_agent(meta, project_text(cfg))
+    tree = base_files(cfg)
+    refs, _ = frontmatter_list(text + "\n", "references")
+    for r in refs or []:
+        if not reference_matches(r, tree):
+            print(f"warning: {f['id']}: references: '{r}' matches no file on origin/{cfg['base_branch']}",
+                  file=sys.stderr)
     num = int(f["id"][:3])
     issue = issue_from_env(f["id"])
     if "--issue-key" in issue_opts:
@@ -619,6 +642,8 @@ def cmd_create(feature, *opts):
         "issue_key": key, "issue_url": issue["url"] if issue else None,
         "issue_subtasks": issue["subtasks"] if issue else [],
         "agent": agent, "agent_source": agent_source,
+        "tier_hint": tier_hint(meta), "tier": None, "tier_source": None, "tier_reason": None,
+        "references": list(refs or []), "images": feature_images(f["id"], text, f["path"], tree)[0],
         "port": 5100 + 10 * (num % 100), "stage": "intake", "round": 0, "round_start": 0,
         "risk": None, "surfaces": [], "models": cfg["models"], "reviewers": {}, "reviews": {}, "pr": None,
         "created": now(), "history": [{"at": now(), "stage": "intake"}],
@@ -656,9 +681,19 @@ def setup_worktree(data):
 
 
 def route(data, cfg):
+    """The reviewers of a job: code (its model by risk), the surfaces intake flagged and `always_reviewers`. A quick
+    job keeps only the flagged lenses in `tiers.quick.reviewers` (code and `always_reviewers` stay); a complex one
+    adds `tiers.complex.reviewers`."""
     risk = data["risk"] or "medium"
     reviewers = {"code": cfg["routing"].get(risk, cfg["routing"]["medium"])["code"]}
-    for s in set(data["surfaces"]) | set(cfg.get("always_reviewers", [])):
+    tc, tier = tier_cfg(cfg), data.get("tier") or "standard"
+    always = set(cfg.get("always_reviewers", []))
+    lenses = set(data["surfaces"]) | always
+    if tier == "quick":
+        lenses = {s for s in lenses if s in set(tc["quick"]["reviewers"]) | always}
+    elif tier == "complex":
+        lenses |= set(tc["complex"]["reviewers"])
+    for s in lenses:
         if s in cfg["surface_reviewers"]:
             reviewers[s] = cfg["surface_reviewers"][s]
     data["reviewers"] = reviewers
@@ -683,8 +718,27 @@ def cmd_advance(job, stage):
             data["risk"] = h.get("RISK", "medium").lower()
             data["surfaces"] = [s.strip().lower() for s in h.get("SURFACES", "").split(",")
                                 if s.strip().lower() in REVIEWERS]
+            text = intake.read_text()
+            feature = (d / "feature.md").read_text() if (d / "feature.md").exists() else ""
+            tier, source, reason = decide_tier(data.get("tier_hint"), text, data["risk"], data["surfaces"], cfg)
+            criteria, origin = quick_criteria(text, feature) if tier == "quick" else ([], None)
+            if tier == "quick" and not criteria:
+                if source == "intake":
+                    raise Refused("TIER: quick needs acceptance criteria: add a numbered `## Acceptance criteria` "
+                                  "to intake.md (or the feature's `## Done when` has none), or choose standard")
+                tier, reason = "standard", (f"{reason}; " if reason else "") + \
+                    "quick needs acceptance criteria, and neither intake.md nor the feature's Done when has any"
+            data.update(tier=tier, tier_source=source, tier_reason=reason)
+            if tier == "complex":
+                data["critique"] = {"passes": 0, "revisions": 0, "open": [], "verdicts": []}
             route(data, cfg)
             setup_worktree(data)
+            if tier == "quick":
+                (d / "spec.md").write_text(quick_spec(data, text, feature, criteria, origin))
+                note = f"tier quick: spec.md from {origin}, no spec-writer"
+                move(data, "build", note)
+                print(f"{job}: build ({note})")
+                return
     elif cur == "needs-info" and stage == "intake":
         answers = len(list(d.glob("answer-*.md")))
         asked = len(list(d.glob("intake-*.md")))
@@ -695,6 +749,23 @@ def cmd_advance(job, stage):
     elif cur == "spec" and stage == "build":
         if not (d / "spec.md").exists():
             raise Refused("spec.md is missing")
+        crit = data.get("critique") or {}
+        if crit.get("open"):
+            missing = critique_unanswered((d / "spec.md").read_text(), crit["open"])
+            if missing:
+                raise Refused("spec.md has no `## Critique` line for finding(s) " + ", ".join(missing)
+                              + " of critique.md: `- S-1 addressed: …` or `- S-1 not taken: <why>`")
+            crit["open"] = []
+        rounds = int(tier_cfg(cfg)["complex"]["critic_rounds"])
+        if data.get("tier") == "complex" and crit.get("passes", 0) < rounds:
+            if (d / "critique.md").exists():  # the newest critique is always critique.md; older ones are numbered
+                (d / "critique.md").rename(d / f"critique-{crit['passes']}.md")
+            data["critique"] = crit
+            move(data, "critique", f"critique {crit['passes'] + 1}/{rounds}")
+            print(f"{job}: critique (pass {crit['passes'] + 1} of {rounds}: start the spec critic)")
+            return
+        if crit:
+            data["critique"] = crit
     elif cur == "build":
         status = first_line(d / "build.md")
         if stage == "gate" and status != "STATUS: READY":
@@ -909,24 +980,7 @@ def feature_subtasks(feature_text):
     items, err = frontmatter_list(feature_text or "", "subtasks")
     if items and not err:
         return [x.strip() for x in items]
-    text = body_section(feature_text, "Done when")
-    if not text:
-        return []
-    out, base, fence = [], None, False
-    for line in text.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fence = not fence
-            continue
-        if fence or not line.strip():
-            continue
-        m = BULLET.match(line)
-        indent = len(m.group("indent").expandtabs(4)) if m else None
-        if m and (base is None or indent <= base):
-            base = indent if base is None else base
-            out.append(CHECKBOX.sub("", m.group("text").strip(), count=1))
-        elif out:
-            out[-1] += " " + (m.group("text") if m else line).strip()
-    return [x for x in out if x]
+    return done_when_items(feature_text)
 
 
 CRITERIA_REF = re.compile(r"\bcriteri(?:on|a)\s+((?:\d+)(?:\s*(?:,|and|&)\s*\d+)*)", re.I)
@@ -1127,7 +1181,7 @@ def cmd_feedback(job):
     if data["stage"] not in ("recommended", "needs-human"):
         raise Refused(f"{job} is in {data['stage']}; feedback goes to a job waiting for you")
     stalled = data.get("stalled") or {}
-    if stalled.get("stage") in ("intake", "spec"):
+    if stalled.get("stage") in ("intake", "spec", "critique"):
         raise Refused(f"{job} stopped at {stalled['stage']} before anything was built: use `factory.py recover {job}`")
     data["stalled"] = None
     f = next_file(jobs_dir() / job, "feedback")
@@ -1220,8 +1274,17 @@ def prompt_text(job, role):
             f"Worktree: {data['worktree']}. Branch: {data['branch']}. Base: origin/{data['base']}.")
     if role in ("builder", "ui", "qa", "resolver"):
         line += f" Port: {data['port'] + {'builder': 0, 'ui': 2, 'qa': 4, 'resolver': 6}[role]}."
-    if role not in ("intake", "spec-writer"):
+    if role not in ("intake", "spec-writer", "spec-critic"):
         line += f" Round: {data['round'] + (1 if role == 'builder' else 0)}."
+    if role == "intake" and data.get("tier_hint"):
+        line += f" Complexity hint: {data['tier_hint']}."
+    if data.get("tier") and role != "intake":
+        line += f" Tier: {data['tier']}."
+    if role in ("intake", "spec-writer", "spec-critic", "builder"):
+        if data.get("references"):
+            line += f" References: {prompt_list(data['references'])}."
+        if data.get("images"):
+            line += f" Images: {prompt_list(data['images'])}."
     if NON_INTERACTIVE:
         line += " Mode: non-interactive."
     if role == "resolver" and data.get("resolving"):
@@ -1336,6 +1399,8 @@ def plan_fields_problems(text, meta):
             problems.append("frontmatter: subtasks is empty (leave it out to use the Done when bullets)")
     if "agent" in meta and meta["agent"] not in AGENTS:
         problems.append(f"frontmatter: agent '{meta['agent']}' is not one of {', '.join(AGENTS)}")
+    if "complexity" in meta and str(meta["complexity"]).lower() not in TIERS:
+        problems.append(f"frontmatter: complexity '{meta['complexity']}' is not one of {', '.join(TIERS)}")
     return problems
 
 
@@ -1391,6 +1456,16 @@ def cmd_check(feature):
     if not (REPO / ".factory" / "checks.sh").exists():
         problems.append(f"{REPO.name} is not set up for the software factory: run /factory init and merge it")
     problems += feature_problems(text, cfg)
+    on_disk = path.is_file()
+    rel = (str(path.resolve().relative_to(REPO.resolve())) if on_disk and path.resolve().is_relative_to(REPO.resolve())
+           else f"docs/features/{stem}.md")
+    # A feature still on its branch is checked against the checkout (its images come in the same PR); one on the
+    # base against the base branch, which is what the job's worktree starts from.
+    files = checkout_files() if on_disk else base_files(cfg)
+    problems += reference_problems(text, stem, rel if on_disk else hit[0]["path"], files)
+    refs, _ = frontmatter_list(text, "references")
+    images = feature_images(stem, text, rel if on_disk else hit[0]["path"], files)[0]
+    hint = tier_hint(frontmatter(text))
     folder = check_root() / stem
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("*.md"):
@@ -1402,12 +1477,308 @@ def cmd_check(feature):
     for p in problems:
         print(f"- {p}")
     print(f"agent: {tool} ({source})")
+    print("complexity: " + (f"{hint} (hint; intake decides the tier)" if hint else
+                            f"none (intake decides; default {tier_cfg(cfg)['default']})"))
+    print(f"references: {len(refs or [])}, images: {len(images)}")
     print(f"folder: {folder}/")
     print(f"prompt: Plugin: {PLUGIN}. Repo: {REPO}. Job folder: {folder}/. Worktree: none (read the code in "
           f"Repo). Base: origin/{cfg['base_branch']}. Mode: preflight."
+          + (f" Complexity hint: {hint}." if hint else "")
+          + (f" References: {prompt_list(refs)}." if refs else "")
+          + (f" Images: {prompt_list(images)}." if images else "")
           + (f" Before you start: {folder}/checklist.md." if block else ""))
     if problems:
         raise Refused("fix the problems above, then check again")
+
+
+# ---------------------------------------------------------------- complexity tiers and references
+# A feature may carry `complexity: quick | standard | complex` (a hint from its author or portfolio-map's wizard);
+# intake decides the tier (TIER: in intake.md, with a `## Tier` reason when it differs from the hint):
+#   quick     no spec-writer: factory.py writes a short spec.md from intake.md's acceptance criteria (else the
+#             feature's Done when), and only the lenses in tiers.quick.reviewers review it (code always). QA runs.
+#   standard  intake → spec-writer → build, as before tiers.
+#   complex   after the spec-writer, the spec critic reviews spec.md (critique.md) and the spec-writer gets one
+#             revision round with it (tiers.complex.critic_rounds), before the build; tiers.complex.reviewers join.
+# `references:` (repo paths and globs) and the images next to the feature (docs/features/assets/NNN-*.png …, or
+# linked in its text) reach intake, the spec writer, the critic and the builder on their paths line.
+
+TIERS = ("quick", "standard", "complex")
+TIER_DEFAULTS = {"enabled": True, "default": "standard", "quick": {"reviewers": ["code"]},
+                 "complex": {"critic_rounds": 1, "reviewers": []}}
+ASSETS_DIR = "docs/features/assets"
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+IMAGE_LINK = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
+CRITIC_KINDS = ("gap", "untestable", "edge-case", "assumption")
+CRITIC_FINDING = re.compile(r"^\s*[-*]\s+(S-\d+)\s+\[([a-z-]+)\]\s+(\S.*)$")
+PROMPT_LIST_MAX = 20  # entries of References / Images on a paths line; the rest are in job.json
+
+
+def tier_cfg(cfg):
+    """`tiers` from the config, each level merged over the defaults."""
+    t = (cfg or {}).get("tiers") or {}
+    out = {**TIER_DEFAULTS, **{k: v for k, v in t.items() if k not in ("quick", "complex")}}
+    for k in ("quick", "complex"):
+        out[k] = {**TIER_DEFAULTS[k], **(t.get(k) or {})}
+    if out["default"] not in TIERS:
+        out["default"] = "standard"
+    return out
+
+
+def tier_hint(meta):
+    """The feature's `complexity:` when it names a tier, else None."""
+    value = str((meta or {}).get("complexity") or "").strip().lower()
+    return value if value in TIERS else None
+
+
+def quick_blocker(risk, surfaces):
+    """Why a job can't be quick (it needs the full spec and the lenses it flagged), or None."""
+    if (risk or "medium") != "low":
+        return f"RISK is {risk or 'medium'} (quick is for low risk)"
+    if "security" in (surfaces or []):
+        return "it touches the security surface"
+    return None
+
+
+def decide_tier(hint, intake_text, risk, surfaces, cfg):
+    """(tier, source, reason) from intake.md's TIER, else the feature's hint, else `tiers.default`. Source is intake,
+    hint, default or config. Refused when intake's own choice doesn't stand: an unknown tier, a change of the hint
+    without a `## Tier` reason, or quick for a job that isn't low risk."""
+    tc = tier_cfg(cfg)
+    if not tc["enabled"]:
+        return "standard", "config", "tiers.enabled is false"
+    head = {}
+    for line in (intake_text or "").splitlines():
+        if not line.strip():
+            break
+        if ":" in line:
+            k, v = line.split(":", 1)
+            head[k.strip().upper()] = v.strip()
+    chosen = head.get("TIER", "").lower() or None
+    reason = (body_section(intake_text or "", "Tier") or "").strip()
+    reason = re.sub(r"\s+", " ", reason)[:500] or None
+    if chosen and chosen not in TIERS:
+        raise Refused(f"intake.md says TIER: {chosen}; the tiers are {', '.join(TIERS)}")
+    if chosen:
+        if hint and chosen != hint and not reason:
+            raise Refused(f"intake.md says TIER: {chosen}, but the feature's complexity hint is {hint}: say why "
+                          "under `## Tier`")
+        tier, source = chosen, "intake"
+    elif hint:
+        tier, source, reason = hint, "hint", reason or "the feature's complexity hint"
+    else:
+        tier, source = tc["default"], "default"
+    if tier == "quick":
+        why = quick_blocker(risk, surfaces)
+        if why and source == "intake":
+            raise Refused(f"intake.md says TIER: quick, but {why}: choose standard or complex")
+        if why:
+            tier, reason = "standard", f"the hint was quick, but {why}"
+    return tier, source, reason
+
+
+def done_when_items(feature_text):
+    """The top-level bullets under a feature's `## Done when` (each with its indented lines and nested bullets)."""
+    text = body_section(feature_text, "Done when")
+    if not text:
+        return []
+    out, base, fence = [], None, False
+    for line in text.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence or not line.strip():
+            continue
+        m = BULLET.match(line)
+        indent = len(m.group("indent").expandtabs(4)) if m else None
+        if m and (base is None or indent <= base):
+            base = indent if base is None else base
+            out.append(CHECKBOX.sub("", m.group("text").strip(), count=1))
+        elif out:
+            out[-1] += " " + (m.group("text") if m else line).strip()
+    return [x for x in out if x]
+
+
+def quick_criteria(intake_text, feature_text):
+    """(criteria, where from) for a quick job's spec.md: intake.md's numbered `## Acceptance criteria`, else the
+    feature's Done when bullets; ([], None) when neither has any."""
+    items = [x.strip() for x in numbered(intake_text or "", "Acceptance criteria") if x.strip()]
+    if items:
+        return items, "intake.md's acceptance criteria"
+    items = done_when_items(feature_text or "")
+    return (items, "the feature's Done when") if items else ([], None)
+
+
+def quick_spec(data, intake_text, feature_text, criteria, origin):
+    """The short spec.md of a quick job: the scope and assumptions from intake.md, the criteria, the closing rule."""
+    scope = (body_section(intake_text, "Scope") or "").strip() or "- See feature.md."
+    assumptions = (body_section(intake_text, "Assumptions") or "").strip() or "None."
+    title = frontmatter(feature_text or "").get("title") or data.get("title") or data["id"]
+    crit = "\n".join(f"{i}. {c}" for i, c in enumerate(criteria, start=1))
+    return (f"# {title}\n\n"
+            f"Quick tier: written by factory.py from {origin} and intake.md's Scope; no spec writer ran.\n\n"
+            f"## Summary\n- A quick change: {title}.\n- Acceptance criteria from {origin}.\n\n"
+            f"## Context\nIntake's Scope:\n\n{scope}\n\n"
+            f"## Requirements\n1. Every acceptance criterion below holds.\n"
+            f"2. Set `status: done` in `{data.get('feature_path')}` and add a `## Factory` section with the job id "
+            f"({data['id']}), today's date, what was built and what was left out.\n\n"
+            f"## Acceptance criteria\n{crit}\n\n"
+            "## Docs\nWhat the repo's AGENTS.md (or CLAUDE.md) asks for with a change like this, else None.\n\n"
+            "## Out of scope\nAnything beyond intake's Scope.\n\n"
+            f"## Assumptions\n{assumptions}\n")
+
+
+def critique_problems(text):
+    """(verdict, [(id, kind, finding)], problems) for a critique.md."""
+    first = (text or "").strip().splitlines()[0].strip() if (text or "").strip() else ""
+    m = re.fullmatch(r"CRITIQUE:\s*(OK|REVISE)", first)
+    verdict = m.group(1) if m else None
+    problems = [] if verdict else ["critique.md does not start with CRITIQUE: OK or CRITIQUE: REVISE"]
+    section = body_section(text or "", "Findings")
+    if section is None:
+        return verdict, [], problems + ["critique.md has no `## Findings` section"]
+    findings = []
+    for line in section.splitlines():
+        if not re.match(r"^\s*([-*]|\d+[.)])\s+", line):
+            continue
+        f = CRITIC_FINDING.match(line)
+        if not f:
+            if not re.match(r"^\s*[-*]\s+None\.?\s*$", line, re.I):
+                problems.append(f"`{line.strip()[:80]}` is not a finding line (`- S-1 [gap] <finding and fix>`)")
+            continue
+        if f.group(2) not in CRITIC_KINDS:
+            problems.append(f"{f.group(1)}: kind [{f.group(2)}] is not one of {', '.join(CRITIC_KINDS)}")
+        findings.append((f.group(1), f.group(2), f.group(3).strip()))
+    ids = [i for i, _, _ in findings]
+    if ids != [f"S-{n}" for n in range(1, len(ids) + 1)]:
+        problems.append(f"findings are {', '.join(ids)}; number them S-1, S-2, … in order")
+    if verdict == "REVISE" and not findings:
+        problems.append("CRITIQUE: REVISE, but `## Findings` lists none")
+    if verdict == "OK" and findings:
+        problems.append("CRITIQUE: OK, but `## Findings` lists some: use REVISE, or move them to `## Notes`")
+    return verdict, findings, problems
+
+
+def critique_unanswered(spec_text, ids):
+    """The critique findings spec.md's `## Critique` section doesn't answer (`- S-1 addressed: …` / `not taken`)."""
+    answered = set()
+    for line in (body_section(spec_text or "", "Critique") or "").splitlines():
+        m = re.search(r"\b(S-\d+)\b", line)
+        if m and re.search(r"\b(addressed|not taken)\b", line, re.I):
+            answered.add(m.group(1))
+    return [i for i in ids if i not in answered]
+
+
+def cmd_critique_done(job):
+    job = resolve(job)
+    data, cfg = read_job(job), load_config()
+    if data["stage"] != "critique":
+        raise Refused(f"{job} is in {data['stage']}, not critique")
+    d = jobs_dir() / job
+    report = d / "critique.md"
+    if not report.exists():
+        raise Refused("critique.md is missing")
+    verdict, findings, problems = critique_problems(report.read_text())
+    if problems:
+        raise Refused("critique.md: " + "; ".join(problems))
+    rounds = int(tier_cfg(cfg)["complex"]["critic_rounds"])
+    crit = {"passes": 0, "revisions": 0, "open": [], "verdicts": [], **(data.get("critique") or {})}
+    crit["passes"] += 1
+    crit["verdicts"] = [*crit.get("verdicts", []), verdict]
+    if verdict == "REVISE":
+        crit["revisions"] += 1
+        crit["open"] = [i for i, _, _ in findings]
+        data["critique"] = crit
+        move(data, "spec", f"revise: critique.md ({len(findings)} findings)")
+    else:
+        data["critique"] = crit
+        move(data, "build", "critique ok")
+    print(f"{job}: critique {crit['passes']}/{rounds} {verdict}, {len(findings)} finding(s) → {data['stage']}"
+          + (" (revise the spec with critique.md)" if verdict == "REVISE" else ""))
+
+
+def base_files(cfg):
+    """Every file path on the base branch (what a job's worktree starts from)."""
+    out = sh("git", "ls-tree", "-r", "--name-only", f"origin/{cfg['base_branch']}", cwd=REPO, check=False)
+    return [x for x in out.splitlines() if x]
+
+
+def checkout_files():
+    """Every file in the main checkout that git would see: tracked, plus new files that aren't ignored."""
+    out = sh("git", "ls-files", "--cached", "--others", "--exclude-standard", cwd=REPO, check=False)
+    return [x for x in out.splitlines() if x]
+
+
+def bad_reference(ref):
+    """Why a `references:` entry isn't a repo path or glob, or None."""
+    if not ref.strip():
+        return "is empty"
+    if ref.startswith(("/", "~")) or re.match(r"^[A-Za-z][\w+.-]*://", ref):
+        return "is not a path relative to the repo root"
+    if ".." in Path(ref).parts:
+        return "leaves the repo (..)"
+    return None
+
+
+def reference_matches(ref, files):
+    """The files a reference names: the path itself, everything under a folder, or a glob (`*` crosses /)."""
+    ref = ref.strip()
+    ref = ref[2:] if ref.startswith("./") else ref
+    folder = ref.rstrip("/") + "/"
+    if any(ch in ref for ch in "*?["):
+        return [f for f in files if fnmatch.fnmatch(f, ref)]
+    return [f for f in files if f == ref or f.startswith(folder)]
+
+
+def feature_images(feature_id, text, feature_path, files):
+    """(images, problems): docs/features/assets/<NNN>-* next to the feature, and images its text links
+    (`![…](assets/NNN-sketch.png)`, relative to the feature file). Problems: a linked image that isn't in the repo,
+    an asset of this feature that isn't an image."""
+    num = feature_id[:3]
+    found, problems = [], []
+    for f in files:
+        if f.startswith(f"{ASSETS_DIR}/") and Path(f).name.startswith(f"{num}-"):
+            if Path(f).suffix.lower() in IMAGE_EXT:
+                found.append(f)
+            else:
+                problems.append(f"{f}: {ASSETS_DIR}/ holds images only ({', '.join(IMAGE_EXT)})")
+    folder = os.path.dirname(feature_path or f"docs/features/{feature_id}.md")
+    body = re.sub(r"^---\n.*?\n---\n", "", text or "", count=1, flags=re.S)
+    for link in IMAGE_LINK.findall(body):
+        if re.match(r"^[A-Za-z][\w+.-]*:", link) or link.startswith("#"):
+            continue  # a URL or an anchor: not a repo file
+        path = os.path.normpath(link.lstrip("/") if link.startswith("/") else os.path.join(folder, link))
+        if path.startswith(".."):
+            problems.append(f"image `{link}` leaves the repo")
+        elif path not in files:
+            problems.append(f"image `{link}` is not in the repo (put it in {ASSETS_DIR}/{num}-<name>.png)")
+        elif path not in found:
+            found.append(path)
+    return sorted(dict.fromkeys(found)), problems
+
+
+def reference_problems(text, feature_id, feature_path, files):
+    """`references:` (shape, and that each entry names a file in `files`) and the feature's images."""
+    meta = frontmatter(text)
+    problems = []
+    refs, err = frontmatter_list(text, "references")
+    if err:
+        problems.append(f"frontmatter: {err}")
+    elif "references" in meta and not refs:
+        problems.append("frontmatter: references is empty (leave it out, or list repo paths and globs)")
+    for r in refs or []:
+        why = bad_reference(r)
+        if why:
+            problems.append(f"references: '{r}' {why}")
+        elif not reference_matches(r, files):
+            problems.append(f"references: '{r}' matches no file in the repo")
+    problems += feature_images(feature_id, text, feature_path, files)[1]
+    return problems
+
+
+def prompt_list(items):
+    items = list(items or [])
+    more = len(items) - PROMPT_LIST_MAX
+    return ", ".join(items[:PROMPT_LIST_MAX]) + (f" (and {more} more in job.json)" if more > 0 else "")
 
 
 # ---------------------------------------------------------------- memory (docs/memory/)
@@ -2878,7 +3249,8 @@ def step_file(data, step):
     d = jobs_dir() / data["id"]
     rd = d / f"round-{data['round']}"
     role, _, lens = step.partition(":")
-    return {"intake": d / "intake.md", "spec-writer": d / "spec.md", "builder": d / "build.md", "qa": rd / "qa.md",
+    return {"intake": d / "intake.md", "spec-writer": d / "spec.md", "spec-critic": d / "critique.md",
+            "builder": d / "build.md", "qa": rd / "qa.md",
             "resolver": d / "resolve.md", "reviewer": rd / f"review-{lens}.md", "insights": d / "insights.md",
             "approver": d / "decision.md"}[role]
 
@@ -2890,7 +3262,11 @@ def step_line(data, step):
     if role == "intake":
         return "Decide on this feature."
     if role == "spec-writer":
+        if (data.get("critique") or {}).get("open"):
+            return "Revise the spec. Reason: critique.md."
         return "Write the spec."
+    if role == "spec-critic":
+        return f"Critique the spec (pass {(data.get('critique') or {}).get('passes', 0) + 1})."
     if role == "builder":
         if n == 0:
             return "Build round 1."
@@ -3117,7 +3493,8 @@ def cmd_drive(job):
             continue  # the job moved (needs-human, or approve after insights was skipped)
         data = read_job(job)
         d = jobs_dir() / job
-        done = {"spec": (cmd_advance, job, "build"), "qa": (cmd_qa_done, job), "resolve": (cmd_resolve_done, job),
+        done = {"spec": (cmd_advance, job, "build"), "critique": (cmd_critique_done, job),
+                "qa": (cmd_qa_done, job), "resolve": (cmd_resolve_done, job),
                 "review": (cmd_review_done, job), "insights": (cmd_insights_done, job), "approve": (cmd_finish, job)}
         if stage == "intake":
             target = {"ACCEPT": "spec", "NEEDS-INFO": "needs-info", "REJECT": "rejected"}.get(
@@ -3171,6 +3548,7 @@ def main(argv):
         "memory-check": (cmd_memory_check, None), "checklist": (cmd_checklist, 1),
         "merge": (cmd_merge, None), "agent-for": (cmd_agent_for, 1), "copilot-check": (cmd_copilot_check, 0),
         "copilot-agents": (cmd_copilot_agents, None), "run-step": (cmd_run_step, None), "drive": (cmd_drive, 1),
+        "critique-done": (cmd_critique_done, 1),
     }
     if not argv or argv[0] not in cmds:
         print(__doc__)

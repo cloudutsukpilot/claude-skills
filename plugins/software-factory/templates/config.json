@@ -5,6 +5,7 @@
   "models": {
     "intake": "opus",
     "spec-writer": "opus",
+    "spec-critic": "opus",
     "builder": "opus",
     "qa": "sonnet",
     "resolver": "opus",
@@ -39,6 +40,12 @@
     "enabled": true,
     "budget_lines": 120,
     "checklist_max": 8
+  },
+  "tiers": {
+    "enabled": true,
+    "default": "standard",
+    "quick": { "reviewers": ["code"] },
+    "complex": { "critic_rounds": 1, "reviewers": [] }
   },
   "copilot": {
     "models": {},

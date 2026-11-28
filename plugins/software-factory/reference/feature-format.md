@@ -8,6 +8,8 @@ docs/
     README.md                   optional: a line saying what this folder is
     001-reading-time.md
     002-not-found-page.md
+    assets/                     optional: images for a feature, named <NNN>-<name>.<ext>
+      001-sketch.png
   plans/                        one file per plan (README from /factory init); a Progress row links the feature file
 ```
 
@@ -23,6 +25,10 @@ status: ready
 plan: docs/plans/blog-ux.md
 phase: blog-ux/2
 priority: 2
+complexity: quick
+references:
+  - _layouts/post.html
+  - _includes/*.html
 ---
 
 ## What
@@ -48,7 +54,31 @@ Optional. Pointers: files, earlier PRs, constraints, things not to touch.
 | `plugins` | no | Extra Claude Code plugins a CI run loads for this feature, as a list (`[interactive-diagrams]`). The CI workflow loads only plugins its profile allows. |
 | `phase` | no | The plan phase this feature delivers, as `<plan slug>/<phase number>`: `plan/11`, `blog-ux/2`. See *Plans, phases and sub-tasks*. |
 | `subtasks` | no | The feature's sub-tasks, as a list of strings. Without it, the bullets under `## Done when` are the sub-tasks. |
+| `complexity` | no | A hint for the tier: `quick`, `standard` or `complex`. Intake decides the tier and may override the hint, saying why. See *Complexity tiers*. |
+| `references` | no | Files the factory should read with the feature: a list of repo paths, folders (`docs/adr/`) and globs (`src/board/*.tsx`; `*` also crosses `/`), relative to the repo root. They reach intake, the spec writer, the spec critic and the builder. `/factory check` refuses an entry that is absolute, a URL, leaves the repo (`..`) or matches no file. |
 | `agent` | no | The coding tool that works this feature: `claude` (Claude Code, the default) or `copilot` (GitHub Copilot CLI). Without it the feature takes its phase's tool (`phases: {<plan>/<n>: {agent: …}}` in `docs/project.yaml`), else the project's (`agent:` there), else `claude`. `factory.py agent-for <feature>` prints the tool and where it comes from; a copilot job is driven by `factory.py drive` (README, *Coding tool*). |
+
+## Complexity tiers
+
+`complexity:` is a hint; intake decides the tier, writes it in `intake.md` (`TIER:` and a `## Tier` reason) and
+`job.json` (`tier`, `tier_source`, `tier_reason`):
+
+- **quick**: a small, low-risk change with checks you can name now. No spec writer: the factory writes a short
+  spec from intake's acceptance criteria, else from this file's `## Done when` bullets, so write them as checks.
+  Only the code lens reviews it (configurable); QA still runs every criterion. Not for anything with risk above
+  `low` or a security surface: such a feature runs as `standard` even with a quick hint.
+- **standard**: the full flow. The default without a hint.
+- **complex**: the full spec, then a spec critic (gaps, untestable criteria, missing edge cases, risky
+  assumptions) and one revision of the spec before the build.
+
+## Images
+
+Keep a feature's images (a sketch, a screenshot of the bug, a mock-up) next to it, in
+`docs/features/assets/<NNN>-<name>.<ext>` with the feature's number (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`,
+`.svg`), committed in the feature's own PR. The factory finds them by the number; link them in the text too when
+it helps (`![sketch](assets/001-sketch.png)`, relative to the feature file). They reach the same agents as
+`references:`. `/factory check` refuses a linked image that isn't in the repo and a file in `assets/` with the
+feature's number that isn't an image. Keep them small (a few hundred KB): they live in the repo's history.
 
 A `## Work log` section is **reserved**: a later version writes a summary there of each terminal session
 on the feature (the request, what changed, the steps and their results). The factory ignores it, and so do
@@ -114,7 +144,8 @@ and the top-level bullets under `## Done when` are the sub-tasks, in order. Trac
 (portfolio-map's Jira sync) use the ids `<repo>/phase/<plan slug>/<n>`, `<repo>/feature/<NNN>` and
 `<repo>/feature/<NNN>/subtask/<i>`, so a sub-task's id is its position in the list.
 
-`/factory check` checks the shape of `phase:`, `subtasks:` and `agent:`. It doesn't check that the phase
+`/factory check` checks the shape of `phase:`, `subtasks:`, `agent:` and `complexity:`, and that `references:` and
+the images exist. It doesn't check that the phase
 exists in the plan: portfolio-map does that, and shows a feature whose phase is unknown under *Unassigned*.
 
 ## Linking from a plan
