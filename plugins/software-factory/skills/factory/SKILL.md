@@ -132,7 +132,10 @@ for a `needs-info` job it quotes the questions.
 
 ### /factory status
 
-`factory.py status` (its last column is each job's PR link). For one job, `factory.py status <job>` and the first lines of
+`factory.py status` (its last column is each job's PR link). Once a job has a PR, `factory.py` also publishes its
+status there on every move (the `factory` commit status and one status comment); you don't call anything for it. A
+`warning: could not publish` line doesn't stop the job: mention it in the report. `factory.py publish <job>`
+publishes again by hand. For one job, `factory.py status <job>` and the first lines of
 its newest file.
 
 ### /factory answer <job> <text>

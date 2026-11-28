@@ -50,6 +50,7 @@ What differs from it:
 | 2. Onboard the first repo (`.factory/` + `docs/features/`) and run one real feature | Done (2026-11-19): pilot job-hunter-agent | job-hunter-agent#60 (setup), #61 (feature 001), #62 (the factory's PR) | First job (stepper status change) ran 2026-11-19: intake ACCEPT (rescoped, medium, ui + docs), gate and all three reviews PASS in round 1, approver RECOMMEND; +395/−34 with ADR 0029 and tests (364 passed). Two orchestrator misreads on the way, fixed in 0.1.1 (#8). #62 merged 2026-11-19 and the job synced (worktree and branch removed). Live 2026-11-19 on job-hunter v0.2.134, after job-hunter-agent#63 fixed a soupsieve CVE that blocked the image build (not from the factory) |
 | 3. Onboard the other platform repos (GitOps, services, portal, IaC) with their checks and lenses | Planned | — | After the pilot |
 | 4. Extras: dashboard page, cost per job, features that span repos | Planned | — | Only if the pilot shows a need |
+| 5. Job status on the PR (`factory` commit status + `factory-status/v1` comment), for portfolio-map's board (its plan `auto-claude-features.md`, phase 1) | In progress (2026-11-29) | software-factory 0.4.0 PR | Merge and tag `software-factory-v0.4.0`; then move the plugin ref the homelab runners load (homelab-gitops) so CI jobs publish. Tested live on a throwaway draft PR (closed, branch deleted) |
 
 ### Waiting on the owner
 

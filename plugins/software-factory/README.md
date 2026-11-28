@@ -66,6 +66,40 @@ and opens a PR with them. See [reference/repo-setup.md](reference/repo-setup.md)
 Only features with `status: ready` **on the base branch** run, so queuing a feature is a reviewed
 change too. The file format is in [reference/feature-format.md](reference/feature-format.md).
 
+### Job status on the pull request
+
+Job state in `.factory/jobs/` lives on the machine that ran the job, so a run on a CI runner loses it.
+Once a job has a PR (the factory opens it when the first build passes to the gate), every stage change
+also publishes the job's status on that PR, so a board (portfolio-map, a phone) can read it from GitHub:
+
+- A **commit status** `factory` on the PR head: `pending` while the job runs, `success` when the approver
+  recommends, `failure` when it needs you (escalated, blocked, rounds used up) or was rejected, `error`
+  when `factory.py` crashed. Its description reads like `build · round 2/3 · 3/5 subtasks`, and it links
+  the Actions run when `GITHUB_RUN_ID` is set, otherwise the PR.
+- **One PR comment**, edited in place, that starts with `<!-- portfolio-factory-status -->`, then a line
+  for people, then a fenced `json` block (schema `factory-status/v1`):
+
+```json
+{"schema": "factory-status/v1", "job": "004-dark-mode", "feature": "004",
+ "feature_file": "docs/features/004-dark-mode.md", "branch": "factory/004-dark-mode",
+ "stage": "build", "round": 2, "max_rounds": 3, "subtasks": {"done": 3, "total": 5},
+ "outcome": null, "updated": "2026-11-29T10:00:00Z", "trace_url": null}
+```
+
+`stage` is one of `intake`, `spec`, `build`, `gate`, `qa`, `review`, `approver`, `needs-info`,
+`needs-human`, `done`, `rejected` (`approve` is published as `approver`, `recommended` as `done`).
+`round` is the round being built or judged, and `max_rounds` the round the job goes to you at (it grows
+by `max_rounds` with each `/factory feedback`). `subtasks` counts the numbered acceptance criteria in
+`spec.md` and the ones `build.md` marks `[x]`, or is `null` without a spec. `outcome` is `null`,
+`recommend`, `escalate` or `rejected`. `trace_url` is
+`$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID` on Actions, otherwise `null`.
+
+Publishing uses `gh api` (the `gh` login, or `GH_TOKEN`) and is best effort: a failure prints a warning
+and never fails the job. Turn it off with `"publish_status": false` in `.factory/config.json`;
+`factory.py publish <job>` publishes again by hand, and `FACTORY_PUBLISH_DRY_RUN=1` prints what would be
+sent instead. Commit statuses rather than a check run, because the Checks API only takes GitHub App
+tokens and the factory runs with the owner's token.
+
 ### Unattended runs (CI)
 
 With `FACTORY_NON_INTERACTIVE=1`, `/factory run` never asks or waits: each agent's prompt says
@@ -82,14 +116,17 @@ intake's questions come while you can still answer them in the feature file. The
 | Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script |
 | Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `reviewer.md`, `approver.md` | Each reads files and writes exactly one |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
-| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves; worktrees, gate, push, PR, sync |
-| Defaults | `templates/config.json` | Models, routing, protected paths |
+| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves; worktrees, gate, push, PR, sync; publishes each job's status on its PR |
+| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status` |
+| Tests | `tests/test_status.py` | The published status: `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
 - Job state: `<repo>/.factory/jobs/<job>/` (`job.json`, `feature.md`, `intake.md`, `spec.md`,
   `build.md`, `round-N/checks.md`, `round-N/review-<lens>.md`, `decision.md`).
 - Worktrees: `~/.cache/software-factory/worktrees/<repo>-<hash>/<job>/`, on branch `factory/<job>`.
+- On GitHub, once the PR exists: the `factory` commit status and the status comment (above), which
+  outlive the machine that ran the job.
 
 ## Guardrails
 

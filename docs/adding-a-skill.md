@@ -69,6 +69,12 @@ claude plugin validate .                              # marketplace manifest
 claude plugin validate plugins/<plugin>               # plugin manifest and skills
 ```
 
+For `software-factory`:
+
+```bash
+python3 -m unittest discover -s plugins/software-factory/tests
+```
+
 For `interactive-diagrams`:
 
 ```bash
