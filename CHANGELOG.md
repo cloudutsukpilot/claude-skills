@@ -2,6 +2,35 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.8.0 — 2026-11-29
+
+- Conflict resolver. When the gate finds the job's branch conflicts with its base, the job goes to a new `resolve`
+  stage instead of back to the builder, without using a round: `factory.py` merges the base into the branch in
+  the job's worktree (`git merge --no-commit`, never a rebase, so every push stays a normal push), records the
+  conflicted files and writes `resolve-context.md` (the commits and PR titles on each side). The new `resolver`
+  agent (`agents/resolver.md`, `models.resolver`, Opus) resolves each file keeping both sides' intent, commits the
+  merge, runs `.factory/checks.sh` and writes `resolve.md` (per file: what each side changed, the resolution, a
+  confidence).
+- `factory.py resolve-done <job>` checks the merge commit is the one it started, that no conflict markers are
+  left and that the checks pass, then pushes the branch and sends the job back to the gate. `RESOLVE: UNRESOLVED`,
+  a `low` confidence, or checks still failing after `resolve.retries` (2) more tries → `needs-human`, with the
+  merge undone (the attempt kept on the local branch `factory-resolve/<job>`) and nothing pushed.
+- `factory.py update <job>` (`/factory update`) for a PR waiting for the owner (`recommended`, `needs-human`) that
+  fell behind or conflicts after other merges: a clean merge is committed, checked and pushed; a conflict goes
+  to the resolver. The PR stays where it was: back to its stage with the approver's verdict kept when only the
+  conflict hunks changed, otherwise through the gate, QA, reviewers and approver again with a fresh round budget.
+  Never a merge of the PR; the never-merge guards are unchanged.
+- Published status: stage `resolve` (commit status `pending`) while the resolver works. Readers that don't know
+  it should show it as `gate`.
+- Config: `resolve.enabled` (default true; false keeps the old gate failure), `resolve.retries` (2),
+  `models.resolver` (opus), `recovery.resolve_timeout_minutes` (30). The resolver step has the same retry,
+  backoff and timeout recovery as the others; a gate's resolve that gave up is recovered by running the gate
+  again.
+- Untracked files in a worktree (what the checks leave, such as `__pycache__/`) no longer block a merge of the
+  base.
+- The builder, reviewers and approver read `resolve.md` when there is one. Tests: `tests/test_resolve.py` (real git
+  repos, a stub `gh`, and a check that no `gh` call in any resolve flow merges).
+
 ## software-factory 0.7.0 — 2026-11-29
 
 - A `qa` stage between a passing gate and the reviewers. The new `qa` agent (`agents/qa.md`, Sonnet by default,

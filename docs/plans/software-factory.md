@@ -1,6 +1,6 @@
 # Plan: software-factory plugin
 
-**Status (2026-11-29):** Phases 1, 2, 5 and 6 done (0.6.0 on main). Phase 7 (QA loop and recovery, 0.7.0) is in review. Phase 3 (more repos) is next, when you queue features there.
+**Status (2026-11-29):** Phases 1, 2, 5, 6 and 7 done (0.7.0 on main, tagged). Phase 8 (conflict resolver, 0.8.0) is in review. Phase 3 (more repos) is next, when you queue features there.
 
 ## Goal
 
@@ -52,7 +52,8 @@ What differs from it:
 | 4. Extras: dashboard page, cost per job, features that span repos | Planned | — | Only if the pilot shows a need |
 | 5. Job status on the PR (`factory` commit status + `factory-status/v1` comment), for portfolio-map's board (its plan `auto-claude-features.md`, phase 1) | Done (2026-11-29) | #32 (software-factory 0.4.0, tag `software-factory-v0.4.0`) | — (homelab runners pinned to it in homelab-gitops #530) |
 | 6. Plan fields in the feature format: `phase:`, `subtasks:`, reserved `agent:` and `## Work log` (portfolio-map's plan `auto-claude-features.md`, phase 14) | Done (2026-11-29) | #33 (software-factory 0.6.0, pairs with portfolio-map feature 016) | — |
-| 7. QA loop and recovery: a `qa` stage after the gate (agent `qa`, `round-N/qa.md`, failures back to the builder), retry with backoff for failed agent steps, a builder timeout (portfolio-map's plan `auto-claude-features.md`, phase 4) | In review (2026-11-29) | software-factory 0.7.0 PR | Merge and tag `software-factory-v0.7.0`; move the plugin ref the homelab runners load (homelab-gitops `profiles.yaml`) to it; then a seeded failing criterion on a pilot feature, caught by QA and fixed before review (the phase's done-when) |
+| 7. QA loop and recovery: a `qa` stage after the gate (agent `qa`, `round-N/qa.md`, failures back to the builder), retry with backoff for failed agent steps, a builder timeout (portfolio-map's plan `auto-claude-features.md`, phase 4) | Merged (2026-11-29) | #35 (software-factory 0.7.0, tag `software-factory-v0.7.0`) | Move the plugin ref the homelab runners load (homelab-gitops `profiles.yaml`) to it; then a seeded failing criterion on a pilot feature, caught by QA and fixed before review (the phase's done-when) |
+| 8. Conflict resolver: a `resolve` stage when the gate finds a conflict with the base (the base merged into the branch, agent `resolver`, `resolve.md`, `resolve-done` checks markers, the merge commit and the checks, then a normal push and the gate again; `needs-human` with the merge undone when it isn't confident), and `/factory update` for a PR waiting for the owner (portfolio-map's plan `auto-claude-features.md`, phase 5, the factory half; homelab-gitops ADR 0128 decision 3) | In review (2026-11-29) | software-factory 0.8.0 PR | Merge and tag `software-factory-v0.8.0`; move the homelab runners' plugin ref to it; portfolio-map's *Update branch* button calling `factory.py update` and its board showing `resolve` (as `gate` until it knows it); then a real conflicting factory PR made mergeable with no owner edits and left unmerged (the phase's done-when) |
 
 ### Waiting on the owner
 

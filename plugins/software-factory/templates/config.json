@@ -7,6 +7,7 @@
     "spec-writer": "opus",
     "builder": "opus",
     "qa": "sonnet",
+    "resolver": "opus",
     "approver": "opus"
   },
   "routing": {
@@ -29,10 +30,15 @@
     "ui": "auto",
     "commands": []
   },
+  "resolve": {
+    "enabled": true,
+    "retries": 2
+  },
   "recovery": {
     "retries": 3,
     "backoff_minutes": [1, 5, 15],
     "build_timeout_minutes": 60,
-    "qa_timeout_minutes": 30
+    "qa_timeout_minutes": 30,
+    "resolve_timeout_minutes": 30
   }
 }

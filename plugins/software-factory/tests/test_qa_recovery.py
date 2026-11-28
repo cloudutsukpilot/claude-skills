@@ -50,7 +50,8 @@ QA_FAIL = QA_PASS.replace("QA: PASS", "QA: FAIL").replace(
     "3. [ ] The choice survives a reload — Playwright: expected dark, got light")
 
 T0 = datetime(2026, 11, 29, 10, 0, tzinfo=timezone.utc)
-REC = {"retries": 3, "backoff_minutes": [1, 5, 15], "build_timeout_minutes": 60, "qa_timeout_minutes": 30}
+REC = {"retries": 3, "backoff_minutes": [1, 5, 15], "build_timeout_minutes": 60, "qa_timeout_minutes": 30,
+       "resolve_timeout_minutes": 30}
 
 
 class JobDir(unittest.TestCase):

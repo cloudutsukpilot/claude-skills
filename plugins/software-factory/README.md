@@ -12,6 +12,7 @@ docs/features/NNN-slug.md (status: ready)
   → builder     commits in its own worktree, build.md               ◄──────────┐
   → [script]    push factory/NNN-slug, open a draft PR                         │
   → gate        your .factory/checks.sh, protected paths, merge conflicts ─FAIL┤
+      └ conflict → resolver   base merged into the branch, conflicts resolved, checks, pushed → gate again
   → qa          runs each acceptance criterion (tests, app, Playwright) ─FAIL┤
   → reviewers   code + the lenses intake flagged, in parallel ───────CHANGES───┘
   → approver    RECOMMEND or ESCALATE, posted on the PR, PR marked ready
@@ -60,6 +61,7 @@ and opens a PR with them. See [reference/repo-setup.md](reference/repo-setup.md)
 /factory status                 every job: stage, round, reviews, PR
 /factory answer <job> <text>    answer intake's questions on a needs-info job
 /factory feedback <job> <text>  another build round on a job waiting for you
+/factory update <job>           a PR waiting for you fell behind its base: merge the base in (resolver on a conflict)
 /factory recover <job>          rerun the step recovery gave up on (a lasting rate limit, a stuck builder)
 /factory reject <job> <reason>  drop a job: closes its PR, removes its worktree
 /factory sync                   mark jobs whose PR you merged or closed
@@ -88,8 +90,10 @@ also publishes the job's status on that PR, so a board (portfolio-map, a phone) 
  "outcome": null, "updated": "2026-11-29T10:00:00Z", "trace_url": null}
 ```
 
-`stage` is one of `intake`, `spec`, `build`, `gate`, `qa`, `review`, `approver`, `needs-info`,
-`needs-human`, `done`, `rejected` (`approve` is published as `approver`, `recommended` as `done`).
+`stage` is one of `intake`, `spec`, `build`, `gate`, `resolve`, `qa`, `review`, `approver`, `needs-info`,
+`needs-human`, `done`, `rejected` (`approve` is published as `approver`, `recommended` as `done`). `resolve`
+(since 0.8.0) means the conflict resolver is working on the branch; a reader that doesn't know a stage should show
+it as `gate`.
 `round` is the round being built or judged, and `max_rounds` the round the job goes to you at (it grows
 by `max_rounds` with each `/factory feedback`). `subtasks` counts the numbered acceptance criteria in
 `spec.md` and the ones marked `[x]` by the newest `round-N/qa.md` (QA exercised them), or by `build.md` before
@@ -122,13 +126,45 @@ QA: FAIL
 reviewers; any `[ ]` → the builder, with the report as the next round's input (it counts against `max_rounds`,
 like a failed gate). `"qa": {"enabled": false}` in `.factory/config.json` keeps the old flow (gate → reviewers).
 
+### Conflicts: the resolver
+
+When the gate finds that the job's branch conflicts with its base (another PR merged on the base in the
+meantime), it doesn't send the conflict to the builder. `factory.py` merges the base into the branch in the
+job's worktree (`git merge --no-commit origin/<base>`), records the conflicted files in `job.json`, writes
+`resolve-context.md` (each file, the kind of conflict, and the commits on each side that touched it, with their
+PR titles) and moves the job to `resolve`, without using a round. The `resolver` agent (`agents/resolver.md`,
+Opus by default, `models.resolver`) resolves each file keeping both sides' intent, commits the merge, runs
+`.factory/checks.sh` and writes `resolve.md`: per file what the branch changed, what the base changed, how it was
+resolved, and a confidence (`high`, `medium`, `low`).
+
+`factory.py resolve-done <job>` checks the work: the merge commit is the one it started (parents: the branch's
+head and the base), no conflict markers are left, and the checks pass. Then it pushes the branch (a normal push)
+and runs the gate again, so QA and the reviewers see the merged branch. A file with `low` confidence, `RESOLVE:
+UNRESOLVED`, or checks that still fail after `resolve.retries` (2) more tries send the job to `needs-human`: the
+merge is undone in the worktree (the attempt kept on the local branch `factory-resolve/<job>`), nothing is pushed,
+and `decision.md` says why.
+
+**Merge, not rebase.** Merging the base into the branch only adds a commit, so the push is a normal one. A rebase
+rewrites the branch and needs a force-push, which the deny rules and pre-push hooks of an unattended session
+block, and it would move the commits the reviews and the `factory` status point at. The merge commit also keeps
+the resolution in one place to review (`git show --remerge-diff <merge>`).
+
+**An open PR waiting for you** (`recommended` or `needs-human`) that falls behind or conflicts after other merges:
+`/factory update <job>` (`factory.py update`; portfolio-map's *Update branch* calls it) runs the same flow. A
+clean merge is committed, checked and pushed on its own. A conflict goes to the resolver; if its resolution
+changed nothing beyond the conflict hunks, the job goes back where it was and the approver's verdict stands,
+otherwise it goes through the gate, QA, reviewers and approver again with a fresh round budget. Either way the PR
+stays open for you to merge. `"resolve": {"enabled": false}` sends conflicts to the builder as a gate failure, as
+before 0.8.0.
+
 ### Recovery
 
 - **A failed agent step** (a rate limit, an API or connection error, an agent that ends without its file) is
   retried after a backoff: `recovery.backoff_minutes` (default 1, 5, 15), up to `recovery.retries` (3) times,
   then the job goes to `needs-human`. `factory.py retry` counts the attempts and records each in the job's
   history; `factory.py wait` sleeps until the next one is due.
-- **A stuck builder**: past `recovery.build_timeout_minutes` (60; QA has `recovery.qa_timeout_minutes`, 30)
+- **A stuck builder**: past `recovery.build_timeout_minutes` (60; QA has `recovery.qa_timeout_minutes`, 30, and the
+  resolver `recovery.resolve_timeout_minutes`, 30)
   the orchestrator stops it, `factory.py timeout` records it and writes the agent's last state (commits,
   uncommitted changes, diff) to `round-N/timeout-builder-1.md`, and the builder starts again once with that
   note. A second timeout goes to `needs-human`.
@@ -149,17 +185,18 @@ intake's questions come while you can still answer them in the feature file. The
 | Piece | Path | Job |
 |---|---|---|
 | Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script |
-| Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `qa.md`, `reviewer.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots) |
+| Agents | `agents/intake.md`, `spec-writer.md`, `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder and the resolver also commit) |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
-| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge; worktrees, gate, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; publishes each job's status on its PR |
-| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `recovery` |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py` | The published status, the merge refusal, the feature format, the QA stage and recovery: `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; publishes each job's status on its PR |
+| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `qa`, `resolve`, `recovery` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`): `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
 - Job state: `<repo>/.factory/jobs/<job>/` (`job.json`, `feature.md`, `intake.md`, `spec.md`,
   `build.md`, `round-N/checks.md`, `round-N/qa.md` and its screenshots, `round-N/review-<lens>.md`, any
-  `round-N/timeout-<step>-k.md`, `decision.md`).
+  `round-N/timeout-<step>-k.md`, `decision.md`; after a conflict `resolve-context.md`, `resolve.md` (older ones
+  `resolve-k.md`), any `resolve-checks-k.md`, and `decision-before-update.md` when an update failed).
 - Worktrees: `~/.cache/software-factory/worktrees/<repo>-<hash>/<job>/`, on branch `factory/<job>`.
 - On GitHub, once the PR exists: the `factory` commit status and the status comment (above), which
   outlive the machine that ran the job.
@@ -185,8 +222,9 @@ code, not just in its instructions:
   merges`.
 - Every `gh` call `factory.py` makes goes through a check first: `gh pr merge` (with any flags), a REST
   call to `pulls/<n>/merge` or `merges`, and the GraphQL `mergePullRequest`, `enablePullRequestAutoMerge`
-  and `mergeBranch` mutations are refused before they run. A local `git merge` (the builder resolving a
-  conflict in its worktree) is not a merge of the PR and stays allowed.
+  and `mergeBranch` mutations are refused before they run. A local `git merge` of the base into the job's branch
+  (the resolver's, or the builder's when the resolver is off) is not a merge of the PR and stays allowed; the
+  result goes up with a normal push, never a force-push.
 
 `factory.py` can't stop a session from running `gh` itself, so give the session that runs `/factory` these
 deny rules (in `.claude/settings.json` or the `--settings` file of a headless run; deny rules hold in every
@@ -218,5 +256,6 @@ log has any merge call, refused or not.
 ## Cost
 
 Every job runs several agents on your Claude plan: intake, spec, builder and approver on Opus by
-default, QA and the code reviewer on Sonnet (Opus for high risk), plus one reviewer per flagged lens. Start
+default, QA and the code reviewer on Sonnet (Opus for high risk), plus one reviewer per flagged lens, and the
+resolver (Opus) only when a branch conflicts with its base. Start
 with `concurrency: 1`, read every PR, and lower the models in `.factory/config.json` for small repos.
