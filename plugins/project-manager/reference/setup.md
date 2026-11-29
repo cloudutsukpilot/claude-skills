@@ -175,7 +175,10 @@ other repos left to fix, and these effects of the move:
   tasks until then;
 - don't use *Connect to Jira* on the repo before the plan's phase 3 (Jira sync remap) is merged.
 
-Never merge the PR unless the user's instructions for this repo allow it.
+Never merge the PR unless the user's instructions for this repo allow it. When it merges, **rebase-merge it** (or use
+a merge commit where the repo doesn't allow rebase), never squash: squashed, the renames-only commit is folded into the
+conversion and git sees each small task file as a delete plus an add, so `git log --follow` and `history` lose it.
+Say so in the PR body.
 
 ## New repo (nothing to move)
 

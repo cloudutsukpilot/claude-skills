@@ -37,7 +37,8 @@ Fixes from the first real setup (portfolio-map #87):
   built, and report a `created` later than the first merge (`--fix-created` moves it back).
 - `new-phase` works before `epic/` exists and writes `priority: medium` and the reporter as assignee.
 - setup and update: a phase-level check that is still left gets a task of its own, since the board shows a phase Done
-  once all its tasks are; the `E() { … }` function for zsh; a note that portfolio-map's ports of the evidence and
+  once all its tasks are; a setup PR merges with rebase (or a merge commit), never squash, so the renames-only
+  commit survives; the `E() { … }` function for zsh; a note that portfolio-map's ports of the evidence and
   title code follow this plugin.
 
 ## project-manager 0.3.0 — 2026-11-29
