@@ -1,15 +1,19 @@
 # update: bring `epic/` up to date with what happened
 
-`update` makes every Epic, Phase and Task file say what is true today: what merged, what is in flight, what is
-blocked, what is left. It changes only `epic/` (and nothing when everything is already current). A repo without
-`epic/` gets `setup` instead: say so and stop.
+`update` makes every **open** Phase and Task (status `todo`, `in-progress` or `blocked`) say what is true today, in
+the format: what merged, what is in flight, what is blocked, what is left, and a title, summary and description that
+read as `reference/writing.md` asks. Closed items (`done`, `rejected`) are left alone: their files, statuses and
+comments don't change (except a `done` phase's `prs`, when a late PR of it merged). It changes only `epic/` (and
+nothing when everything is already current). A repo without `epic/` gets `setup` instead: say so and stop.
 
 `E` below means `python3 <PLUGIN>/scripts/epic.py --repo <repo root>`, written out in full on every call.
 
 ## 1. Gather the evidence
 
 1. `git fetch` and work from the default branch's latest commit (or the current work branch, see 4).
-2. `E status --json`: every phase and task with its file status, ready flag and Done when count.
+2. `E status --open --json`: the open phases and tasks with their file status, ready flag and Done when count.
+   Only these are updated. `E evidence --open` gives, per open task, the merged and open PRs and commits that name
+   it, the files it names and a suggested status; `E gaps --open` what each open item lacks against the format.
 3. The last update: the newest `updated` date in `epic/` (or EPIC.md's). Merged PRs since then:
    `E prs --since <date>` lists each with the task numbers its branch, title or changed `epic/` files name.
 4. Open PRs: `gh pr list --state open --json number,title,headRefName,url`, each with the task numbers it names.
@@ -20,7 +24,7 @@ blocked, what is left. It changes only `epic/` (and nothing when everything is a
 
 ## 2. Decide each change
 
-For each task:
+For each open task (closed ones are skipped):
 
 | Evidence | Change |
 |---|---|
@@ -30,7 +34,19 @@ For each task:
 | The work stopped on something outside the repo (a decision, a secret, a sudo step, another repo's PR) | `status: blocked`, the reason as a comment, and the owner's step in EPIC.md's or the PHASE.md's `## Waiting on the owner` |
 | Nothing happened | no change |
 
-For each phase:
+Then bring the open task to the format, only where it needs it (`E gaps --open` lists what; writing.md says how):
+
+- the title: the area label in front (`UI - tabs: …`), plain words instead of an id or slug;
+- `summary` missing or a copy of the title: one sentence on the outcome;
+- `## What` rewritten when the work changed it (what is built so far, what is left), `## Why` added when missing,
+  `## Done when` as a `- [ ]` checklist of observable checks, template TODOs replaced;
+- `component` with no area: the sub-area it really lands in (add it to `docs/project.yaml` in the same commit);
+- in progress without an `assignee`: the login of the PR's author.
+
+Don't rewrite an open item that already reads well: a title or description changes only when it is wrong, unclear
+or out of the format. Say what you changed in the item's comment.
+
+For each open phase:
 
 - Add each merged PR that delivers one of its tasks to `prs` (`<repo>#<n>`), once.
 - Rewrite `left` as one line of what is really left (the open tasks and unticked checks, in words), or `Nothing`.
@@ -50,14 +66,16 @@ Every file you change gets `updated: <today>` (`E set` does it).
 
 One comment per changed task or phase, appended with `E comment <file> --login <login> --source agent --ref update
 --body "<text>"`, where `<login>` is the user's GitHub login (`gh api user --jq .login`). The body says what changed
-and why, with the PR numbers: *Done: delivered by #57 (the sync) and #60 (accounts page). Ticked 2 of 3 checks; the
+and why, with the PR numbers, and what was rewritten (writing.md, *The history comment*): *Done: delivered by #57 (the sync) and #60 (accounts page). Ticked 2 of 3 checks; the
 live check on a real site is left.* No HTML, no `###` headings, at most 8000 characters, no secrets, hostnames of
 private services or tokens: comments are posted to Jira.
 
 ## 4. Render, check, report
 
 1. `E render`, then `E check` (0 errors), and portfolio-map's check when its clone is there (setup.md, 5).
-2. Report as a table: node, old status → new status, evidence. Then what is waiting on the owner.
-3. Commit: when the update runs as part of other work, in that work's branch (the same PR). On its own: a branch
+2. `E gaps --open`: 0 items, or each one left for the owner with the reason.
+3. Report as a table: node, old status → new status, what was rewritten (title, summary, What …), evidence. Then
+   how many closed items were skipped, and what is waiting on the owner.
+4. Commit: when the update runs as part of other work, in that work's branch (the same PR). On its own: a branch
    `portfolio/epic-update-<YYYYMMDD>` and one PR titled `epic: status update <YYYY-MM-DD>`, with the table as its
    body. Nothing changed: say so and commit nothing.

@@ -148,8 +148,9 @@ class EpicTest(unittest.TestCase):
 
     def test_new_task_numbers_and_backlog(self):
         run(*self.r, "render")
-        code, out = run(*self.r, "new-task", "--phase", "backlog", "--title", "Export as CSV", "--component", "ui",
-                        "--no-remote")
+        code, out = run(
+            *self.r, "new-task", "--phase", "backlog", "--title", "Export as CSV", "--component", "ui", "--no-remote"
+        )
         self.assertEqual(code, 0, out)
         self.assertEqual(out.strip(), "epic/backlog/002-export-as-csv.md")
         self.assertTrue((self.repo / "epic" / "backlog" / "PHASE.md").is_file())
@@ -162,7 +163,9 @@ class EpicTest(unittest.TestCase):
     def test_bad_component_and_ready_rules(self):
         run(*self.r, "render")
         p = self.repo / "epic" / "00-foundations" / "002-bad.md"
-        p.write_text(TASK.replace("component: api", "component: nope").replace("status: done", "status: done\nready: true"))
+        p.write_text(
+            TASK.replace("component: api", "component: nope").replace("status: done", "status: done\nready: true")
+        )
         code, out = run(*self.r, "check")
         self.assertEqual(code, 1)
         self.assertIn("component 'nope' is not in docs/project.yaml", out)
@@ -213,7 +216,9 @@ class EpicTest(unittest.TestCase):
         self.assertIn("- [ ] It works", body)
         self.assertNotIn("## Work log", body)
         self.assertIn("· migration · work log: 2026-11-20 session one", body)
-        status = subprocess.run(["git", "-C", str(self.repo), "status", "--short"], capture_output=True, text=True).stdout
+        status = subprocess.run(
+            ["git", "-C", str(self.repo), "status", "--short"], capture_output=True, text=True
+        ).stdout
         self.assertIn("docs/features/005-old-feature.md -> epic/00-foundations/005-old-feature.md", status)
         run(*self.r, "render")
         code, out = run(*self.r, "check")
@@ -235,7 +240,9 @@ class EpicTest(unittest.TestCase):
         self.assertNotIn("nowhere.md", out)
 
     def test_v1_manifest_refused(self):
-        (self.repo / "docs" / "project.yaml").write_text(PROJECT.replace("portfolio/v2", "portfolio/v1") + "plan: docs/plan.md\n")
+        (self.repo / "docs" / "project.yaml").write_text(
+            PROJECT.replace("portfolio/v2", "portfolio/v1") + "plan: docs/plan.md\n"
+        )
         run(*self.r, "render")
         out = run(*self.r, "check")[1]
         self.assertIn("schema must be portfolio/v2", out)
@@ -267,6 +274,115 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertRegex(out, r"\[x\] ui\s+UI")
         self.assertRegex(out, r"\[ \] ui-sidebar")
+
+    def git(self, *args: str) -> str:
+        env = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *env, *args], check=True, capture_output=True, text=True
+        ).stdout
+
+    def test_area_titles(self):
+        (self.repo / "docs" / "project.yaml").write_text(
+            PROJECT.replace(
+                "  - id: ui\n    name: UI\n",
+                "  - id: ui\n    name: UI\n  - id: ui-sidebar\n    name: UI - sidebar\n    parent: ui\n"
+                "  - id: backend\n    name: Backend\n  - id: sources\n    name: Job sources\n    parent: backend\n"
+                "  - id: bapi\n    name: Backend API\n    parent: backend\n",
+            )
+        )
+        r = self.repo
+        self.assertEqual(epic.component_label(r, "ui-sidebar"), "UI - sidebar")
+        self.assertEqual(epic.component_label(r, "sources"), "Backend - Job sources")
+        self.assertEqual(epic.component_label(r, "bapi"), "Backend - API")
+        self.assertEqual(epic.component_label(r, "data-schema"), "Database - schema")  # from the catalogue
+        self.assertEqual(
+            epic.area_title(r, "ui-sidebar", "failed syncs with Retry"), "UI - sidebar: Failed syncs with Retry"
+        )
+        self.assertEqual(epic.area_title(r, "ui-sidebar", "UI - sidebar: x"), "UI - sidebar: x")
+        code, out = run(
+            *self.r, "new-task", "--phase", "00", "--title", "Filter list", "--component", "ui-sidebar", "--no-remote"
+        )
+        self.assertEqual(epic.split((r / out.strip()).read_text())[0]["title"], "UI - sidebar: Filter list")
+        run(*self.r, "render")
+        out = run(*self.r, "check")[1]
+        self.assertIn("001-api-skeleton.md: title does not start with its area (API: …)", out)
+        (r / "epic" / "00-foundations" / "PHASE.md").write_text(PHASE.replace("title: Foundations", "title: plan/11"))
+        self.assertIn("reads like an id", run(*self.r, "check")[1])
+
+    def test_evidence_and_history(self):
+        self.git("init", "-q")
+        (self.repo / "docs" / "features").mkdir()
+        (self.repo / "app.py").write_text("x = 1\n")
+        feat = V1_FEATURE.replace("## Notes", "") + "\n## Notes\n`app.py`\n"
+        (self.repo / "docs" / "features" / "005-old-feature.md").write_text(feat)
+        (self.repo / "epic" / "00-foundations" / "001-api-skeleton.md").unlink()
+        self.git("add", "-A")
+        self.git("commit", "-qm", "Plan the old feature")
+        (self.repo / "app.py").write_text("x = 2\n")
+        self.git("commit", "-qam", "Build the old feature (task 005)")
+        run(*self.r, "migrate-feature", "docs/features/005-old-feature.md", "--to", "epic/00-foundations")
+        evs = epic.evidence(self.repo, [], remote=False)
+        self.assertEqual(len(evs), 1)
+        ev = evs[0]
+        self.assertEqual(ev["planned"]["path"], "docs/features/005-old-feature.md")  # found through the staged rename
+        self.assertEqual(ev["planned"]["status"], "ready")
+        self.assertEqual(ev["planned"]["phase"], "plan/3")
+        self.assertTrue(any("task 005" in c for c in ev["commits"]))
+        self.assertEqual(ev["paths"][0]["path"], "app.py")
+        self.assertTrue(ev["paths"][0]["exists"])
+        self.assertEqual(ev["suggested_status"], "check")
+        # a merged PR with code that names the task, every check ticked -> done
+        pr = epic.pr_tasks(
+            {
+                "number": 9,
+                "title": "Old feature",
+                "headRefName": "factory/005-old-feature",
+                "mergedAt": "2026-11-21T00:00:00Z",
+                "files": [{"path": "app.py"}],
+            }
+        )
+        bulk = epic.pr_tasks(
+            {
+                "number": 1,
+                "title": "Scaffold",
+                "headRefName": "feat/scaffold",
+                "mergedAt": "x",
+                "files": [{"path": f"docs/features/00{i}-a.md"} for i in range(3, 7)] + [{"path": "a.py"}],
+            }
+        )
+        t = epic.load(self.repo)["tasks"][0]
+        t["secs"]["Done when"] = "- [x] a\n"
+        ev = epic.task_evidence(self.repo, t, [pr, bulk], [])
+        self.assertEqual([b["number"] for b in ev["merged_prs"]], [9])  # the bulk PR doesn't count
+        self.assertEqual(ev["suggested_status"], "done")
+        self.assertTrue(ev["differs"])
+        body = epic.history_body(ev, None, "demo")
+        self.assertIn("Planned: ", body)
+        self.assertIn('in docs/features/005-old-feature.md as "Old feature" (status ready, phase plan/3).', body)
+        self.assertIn("Built: demo#9 merged 2026-11-21 (app.py).", body)
+        self.assertIn("Now: done, merged with code changes in #9.", body)
+        f = "epic/00-foundations/005-old-feature.md"
+        code, out = run(
+            *self.r, "history", f, "--no-remote", "--now", "done: app.py has it", "--write", "--login", "octo"
+        )
+        self.assertEqual(code, 0, out)
+        self.assertIn("· migration · history", (self.repo / f).read_text())
+        self.assertIn("Now: done: app.py has it.", out)
+
+    def test_open_filters(self):
+        p = self.repo / "epic" / "00-foundations" / "002-open-one.md"
+        p.write_text(
+            TASK.replace("status: done", "status: todo").replace("- [x]", "- [ ]").replace("## Why\nTo serve.\n", "")
+        )
+        out = run(*self.r, "status", "--open")[1]
+        self.assertIn("TASK 002", out)
+        self.assertNotIn("TASK 001", out)
+        out = run(*self.r, "gaps", "--open")[1]
+        self.assertIn("002-open-one.md", out)
+        self.assertNotIn("001-api-skeleton.md", out)
+        self.assertIn("## Why is missing or empty", out)
+        self.assertIn("no summary", out)
+        self.assertEqual([e["number"] for e in epic.evidence(self.repo, [], remote=False, only_open=True)], ["002"])
 
 
 if __name__ == "__main__":

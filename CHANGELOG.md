@@ -2,6 +2,24 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## project-manager 0.3.0 — 2026-11-29
+
+- `setup` checks every moved task against the repo instead of copying the old file's status: `epic.py evidence`
+  lists, per task, where and when it was planned and with which status, the merged and open PRs and the commits that
+  name it (by number, by its branch, or a focused change to its file; bulk edits of many feature files don't count),
+  whether the files it names exist, and the status that points to. Each task is then rewritten to say what was built
+  or what is left, with its real status and ticked checks.
+- A history comment per task (`epic.py history FILE [--now TEXT] --write`): planned (when, where, as what, with which
+  status), built (the PRs and their main files), checks, and where it stands now.
+- Plain titles led by the area: `UI - sidebar: Failed syncs with a Retry button`. `new-task` and `migrate-feature`
+  add the label from the task's component (`--plain-title`, `--keep-title` to skip); `check` warns on a title that
+  reads like an id and on a task title without its area. `reference/writing.md` says how titles, summaries,
+  descriptions, statuses and the history comment read.
+- `update` takes only the open items (`todo`, `in-progress`, `blocked`): `status --open`, `evidence --open`, and
+  `gaps [--open]`, which lists what each item lacks against the format (area in the title, summary, What, Why, Done
+  when checks, an area for its component, template TODOs); it rewrites those where needed and leaves closed items
+  alone.
+
 ## project-manager 0.2.0 — 2026-11-29
 
 - Standard areas: `templates/areas.yaml` and `reference/areas.md`. 10 areas (UI, Backend, AI and agents, Data and
