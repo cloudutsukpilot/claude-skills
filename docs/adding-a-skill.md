@@ -75,6 +75,12 @@ For `software-factory`:
 python3 -m unittest discover -s plugins/software-factory/tests
 ```
 
+For `project-manager`:
+
+```bash
+python3 -m unittest discover -s plugins/project-manager/tests
+```
+
 For `interactive-diagrams`:
 
 ```bash

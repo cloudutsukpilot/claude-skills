@@ -1,0 +1,6 @@
+# An infra-* repo that consumes a shared module repo (infra-azure, infra-aws, infra-local …)
+components:
+  hint: "one component per environment or stack group (e.g. environments/azure/subscriptions → subscriptions, production/connect-dns → connect-dns); plus 'pipeline' for CI/CD"
+relations:
+  - {kind: consumes, repo: platform-as-code, ref: "the pinned version or tag, read from the terragrunt/terraform source lines"}
+features: "one per stack or resource set delivered or planned (e.g. 'Private DNS zones for AI private link')"

@@ -58,6 +58,7 @@ marketplace and the plugin:
 |---|---|---|---|
 | [interactive-diagrams](plugins/interactive-diagrams/) | `diagram-level-1`, `diagram-level-2`, `diagram-level-3` | Explorable architecture diagrams as one self-contained HTML page | Python 3 + PyYAML; Node + Chromium for the browser check |
 | [software-factory](plugins/software-factory/) | `factory` | Feature files in `docs/features/` built into reviewed pull requests by agents (intake, spec, build, QA, conflict resolution, review, insights into `docs/memory/`, approve); never merges | `python3`, `git`, authenticated `gh` |
+| [project-manager](plugins/project-manager/) | `project-manager` | A repo's plan in `epic/` (Epic, Phase and Task files mirrored to Jira): `setup` moves an onboarded repo's plan and features into it, `update` refreshes the statuses from PRs, `place` files a request in its phase and task before the work starts | `python3` + PyYAML, `git`, authenticated `gh` |
 
 ### interactive-diagrams: which level?
 

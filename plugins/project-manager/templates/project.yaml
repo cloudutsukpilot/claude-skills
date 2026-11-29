@@ -1,0 +1,11 @@
+schema: portfolio/v2
+name: <repo name>
+type: <app | iac-shared-module | iac-consumer | gitops | blog>
+summary: <the mind map's one line>
+components:
+  - id: <kebab-case id>
+    name: <Name>
+    path: <main folder>
+relations: []
+# jira: {site: …, project_key: …, account: …}   only through Connect to Jira in portfolio-map
+# agent: claude                                  the project's coding tool

@@ -1,0 +1,15 @@
+# A GitOps repo that Argo CD (or Flux) reads: desired state, not code (homelab-gitops, wardens-deploy, *-apps …)
+components:
+  hint: >-
+    what the repo deploys or configures, not its folders one by one. For a cluster repo: one component per
+    cluster (clusters/<name>, with its apps), plus platform-wide parts that exist (app-of-apps/ApplicationSets
+    and bootstrap, policies, alerts and dashboards, CI and image promotion, ADRs). For a single-system deploy
+    repo: one per kind of desired state (runtime config, a versioned registry, access grants, the chart that
+    renders them, the tools/CI that check them). 3 to 10 components.
+relations:
+  - {kind: deploys, repo: "each app repo whose image, chart or config this repo pins or rolls out (read image names, chart sources, registry entries, Argo CD Application sources); never guess"}
+  - {kind: depends_on, repo: "the repo that owns the framework or schema this config must satisfy, when the README says so"}
+features: >-
+  one per app, cluster capability or config change delivered or planned (e.g. 'Grafana on mon', 'registry entry
+  for terraform-drift 0.3', 'Kyverno digest pinning'); ADR decisions and roadmap rows become features under the
+  component they change. Group per app or capability, not per manifest.

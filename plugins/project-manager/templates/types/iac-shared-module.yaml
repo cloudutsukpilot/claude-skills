@@ -1,0 +1,5 @@
+# A shared Terraform/Terragrunt module repo consumed by infra-* repos (platform-as-code …)
+components:
+  hint: "one component per module or module family directory (e.g. modules/azure/network → azure-network); plus 'entrypoint' for the runner/generator and 'ci' for pipelines"
+relations: "usually none; consumers point at this repo"
+features: "one per module capability or breaking change; note the release tag in Notes when known"
