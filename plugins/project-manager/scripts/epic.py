@@ -7,16 +7,20 @@ folder; portfolio-map's `portfolio-map epic check` is the authoritative check wh
 
 Commands (all take --repo DIR, default the current directory):
 
-  status [--json] [--open]             phases and tasks with their statuses (--open: not done or rejected)
+  status [--json] [--open]             phases (ordinal and folder number) and tasks with their statuses (--open: not
+                                       done or rejected)
   check                                the structural rules; exit 1 on errors
-  render [--check]                     rewrite (or only compare) EPIC.md's generated Progress table
+  render [--check]                     rewrite (or only compare) EPIC.md's generated Progress table (# = the phase's
+                                       ordinal; --check also accepts the pre-0.3.3 table)
   next [--no-remote]                   the next free task number (epic/, docs/features/, open PRs' branches)
   new-phase --num NN --slug S --title T --summary S [--reporter L]
   new-task --phase NN|backlog --title T --component C [--summary S] [--slug S] [--reporter L]
            [--priority P] [--number NNN]
-  set FILE key=value ...               set front matter keys (and updated: today), keeping the rest of the file
+  set FILE key=value ...               set front matter keys (and updated: today, UTC), keeping the rest of the file;
+                                       key= removes a key, a pair without = is refused
   comment FILE --login L --source S [--ref R] (--body TEXT | --body-file F | stdin)
-  inventory [--json]                   the old portfolio/v1 files a setup has to move
+  inventory [--json]                   the old portfolio/v1 files a setup has to move, each feature with the phase
+                                       its old plan row or legacy id maps it to (or unplaced)
   migrate-feature SRC --to epic/NN-slug [--reporter L] [--no-git] [--move-only] [--keep-ready] [--keep-title]
                                        git mv a docs/features file into a phase folder and convert its front matter
   prs [--since YYYY-MM-DD] [--json]    merged PRs (gh), each with the task numbers it names
@@ -75,7 +79,10 @@ COMMENT_HEADING_RE = re.compile(
 )
 PROGRESS_BEGIN = "<!-- epic:progress begin -->"
 PROGRESS_END = "<!-- epic:progress end -->"
-PROGRESS_HEADER = "| Phase | Status | PRs | What is left |\n|---|---|---|---|"
+PROGRESS_HEADER = "| # | Phase | Status | PRs | What is left |\n|---|---|---|---|---|"
+# Legacy accept: the table before 0.3.3 (no # column, link text `NN. title`), still passed by check and render --check
+# while repos move to the new one. render always writes PROGRESS_HEADER.
+LEGACY_PROGRESS_HEADER = "| Phase | Status | PRs | What is left |\n|---|---|---|---|"
 BACKLOG = "backlog"
 REQUIRED = {
     "epic": ("schema", "title", "summary", "status", "owner", "created", "updated"),
@@ -96,7 +103,8 @@ V1_PRIORITY = {1: "highest", 2: "high", 3: "medium", 4: "low"}
 
 
 def today() -> str:
-    return dt.date.today().isoformat()
+    """Today in UTC: the same clock as the comment headings."""
+    return dt.datetime.now(dt.UTC).date().isoformat()
 
 
 # Markdown --------------------------------------------------------------------------
@@ -240,6 +248,13 @@ def load(repo: Path) -> dict:
         statuses = [str(t["meta"].get("status") or "todo") for t in phase["tasks"]]
         phase["status_files"] = phase_status(str(phase["meta"].get("status") or "todo"), statuses, backlog)
         out["phases"].append(phase)
+    n = 0
+    for phase in out["phases"]:  # people see 1, 2, 3…; the folder number is only a sort key with gaps
+        if not phase["backlog"]:
+            n += 1
+            phase["ordinal"] = n
+        else:
+            phase["ordinal"] = None
     return out
 
 
@@ -365,7 +380,7 @@ def check(repo: Path) -> tuple[list[str], list[str]]:
         cur = between(doc["epic"]["text"])
         if cur is None:
             errors.append(f"epic/EPIC.md: ## Progress has no {PROGRESS_BEGIN} … {PROGRESS_END} table (run render)")
-        elif "\n".join(x.rstrip() for x in cur.strip().splitlines()) != progress(doc["phases"]):
+        elif not progress_current(cur, doc["phases"]):
             errors.append("epic/EPIC.md: ## Progress is stale (run render)")
     try:
         pj = yaml.safe_load((repo / "docs" / "project.yaml").read_text()) or {}
@@ -393,19 +408,32 @@ def cell(s) -> str:
     return str(s).replace("|", "\\|").replace("\n", " ").strip()
 
 
-def progress(phases: list[dict]) -> str:
-    rows = [PROGRESS_BEGIN, PROGRESS_HEADER]
+def progress(phases: list[dict], legacy: bool = False) -> str:
+    """The generated table, byte for byte what portfolio-map writes: `| # | Phase | …`, the ordinal (1, 2, 3… over
+    the non-backlog phases in folder order) first and the title alone as the link text. legacy=True gives the
+    pre-0.3.3 table (`[NN. title]`, no # column), only to accept it during the transition."""
+    rows = [PROGRESS_BEGIN, LEGACY_PROGRESS_HEADER if legacy else PROGRESS_HEADER]
+    n = 0
     for p in phases:
         if p["backlog"]:
             continue
+        n += 1
         title = cell(p["meta"].get("title") or p["dir"])
         prs = ", ".join(cell(x) for x in p["meta"].get("prs") or []) or "—"
         left = cell(p["meta"].get("left") or "") or "—"
-        rows.append(
-            f"| [{p['num']}. {title}]({p['dir']}/PHASE.md) | {STATUS_WORDS.get(p['status_files'], 'To do')} | {prs} | {left} |"
-        )
+        status = STATUS_WORDS.get(p["status_files"], "To do")
+        if legacy:
+            rows.append(f"| [{p['num']}. {title}]({p['dir']}/PHASE.md) | {status} | {prs} | {left} |")
+        else:
+            rows.append(f"| {n} | [{title}]({p['dir']}/PHASE.md) | {status} | {prs} | {left} |")
     rows.append(PROGRESS_END)
     return "\n".join(rows)
+
+
+def progress_current(cur: str, phases: list[dict]) -> bool:
+    """The table between the markers matches the phases, in the new format or (legacy accept) the old one."""
+    have = "\n".join(x.rstrip() for x in cur.strip().splitlines())
+    return have in (progress(phases), progress(phases, legacy=True))
 
 
 def between(text: str) -> str | None:
@@ -416,8 +444,12 @@ def between(text: str) -> str | None:
 def render(repo: Path, only_check: bool) -> int:
     path = repo / "epic" / "EPIC.md"
     text = path.read_text()
-    table = progress(load(repo)["phases"])
+    phases = load(repo)["phases"]
+    table = progress(phases)
     cur = between(text)
+    if only_check and cur is not None and progress_current(cur, phases):  # the legacy table is accepted too
+        print("epic/EPIC.md: Progress table up to date")
+        return 0
     if cur is not None:
         new = text.replace(cur, table, 1)
     elif re.search(r"^##\s+Progress\s*$", text, re.M):
@@ -484,9 +516,17 @@ def parse_value(raw: str):
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
+SLUG_STOP_WORDS = frozenset(
+    "a an the of to and or for in on at by with from into as is are be its it that this than then via".split()
+)
+
+
 def slugify(title: str, words: int = 5) -> str:
-    parts = re.sub(r"[^a-z0-9]+", " ", re.sub(r"['’]", "", title.lower())).split()
-    return "-".join(parts[:words]) or "task"
+    """At most `words` whole words, without the stop words a cut leaves at the end (`…-wheel-the` → `…-wheel`)."""
+    parts = re.sub(r"[^a-z0-9]+", " ", re.sub(r"['’]", "", title.lower())).split()[:words]
+    while len(parts) > 1 and parts[-1] in SLUG_STOP_WORDS:
+        parts.pop()
+    return "-".join(parts) or "task"
 
 
 def owner_login(repo: Path) -> str | None:
@@ -628,6 +668,37 @@ def new_task(repo: Path, a) -> Path:
     return path
 
 
+HTML_TAGS = frozenset(
+    "a abbr address article aside audio b base bdi bdo blockquote body br button canvas caption center cite code col "
+    "colgroup data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure font footer form "
+    "frame frameset h1 h2 h3 h4 h5 h6 head header hr html i iframe img input ins kbd label legend li link main map "
+    "mark marquee menu meta meter nav noscript object ol optgroup option output p param picture pre progress q rp rt "
+    "ruby s samp script section select small source span strike strong style sub summary sup svg table tbody td "
+    "template textarea tfoot th thead time title tr track tt u ul var video wbr".split()
+)
+HTML_TAG_RE = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)(\s[^<>]*)?(/?)>")
+
+
+def html_in(text: str) -> str | None:
+    """The first real HTML in text: a comment, a known tag (`<br>`, `</div>`) or a tag with attributes
+    (`<x a="1">`). Angle-bracket placeholders (`<n>`, `<sub-plan>`, `<one line>`) are not HTML. Inline code is skipped."""
+    text = re.sub(r"```.*?```|~~~.*?~~~", "", text, flags=re.S)
+    text = re.sub(r"`[^`\n]*`", "", text)
+    if "<!--" in text:
+        return "<!--"
+    for m in HTML_TAG_RE.finditer(text):
+        attrs = m.group(3) or ""
+        if m.group(2).lower() in HTML_TAGS or re.search(r"\s[A-Za-z_:][-A-Za-z0-9_:.]*\s*=\s*[\"'A-Za-z0-9]", attrs):
+            return m.group(0)
+    return None
+
+
+def code_placeholders(text: str) -> str:
+    """`<n>` outside code becomes `` `<n>` ``: portfolio-map's check reads any `<word>` as HTML, inline code it skips."""
+    parts = re.split(r"(```.*?```|~~~.*?~~~|`[^`\n]*`)", text, flags=re.S)
+    return "".join(p if i % 2 else HTML_TAG_RE.sub(lambda m: f"`{m.group(0)}`", p) for i, p in enumerate(parts))
+
+
 def comment(path: Path, login: str, source: str, ref: str | None, body: str) -> str:
     if source not in COMMENT_SOURCES:
         raise SystemExit(f"source must be one of {', '.join(COMMENT_SOURCES)}")
@@ -636,8 +707,12 @@ def comment(path: Path, login: str, source: str, ref: str | None, body: str) -> 
     body = body.strip()
     if not body or len(body) > 8000:
         raise SystemExit("a comment body is 1 to 8000 characters")
-    if re.search(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?/?>|<!--", body):
-        raise SystemExit("no HTML in a comment")
+    tag = html_in(body)
+    if tag:
+        raise SystemExit(
+            f"{path}: no HTML in a comment ({tag!r}); a placeholder like <n> is fine, write a tag in backticks"
+        )
+    body = code_placeholders(body)
     if re.search(r"^#{1,3}\s", body, re.M):
         raise SystemExit("a comment body has no ##/### headings (they end the entry)")
     text = path.read_text()
@@ -663,7 +738,13 @@ def comment(path: Path, login: str, source: str, ref: str | None, body: str) -> 
 
 # Migration -----------------------------------------------------------------------------
 def git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True).stdout.strip()
+    """git in the repo, with dates in UTC (`%as` is the author's date in UTC), the clock of `updated:` and comments."""
+    if args and args[0] == "log":
+        args = ("log", "--date=format-local:%Y-%m-%d", *(a.replace("%as", "%ad") for a in args[1:]))
+    env = {**os.environ, "TZ": "UTC"}
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True, env=env
+    ).stdout.strip()
 
 
 def inventory(repo: Path) -> dict:
@@ -677,6 +758,8 @@ def inventory(repo: Path) -> dict:
             out["plans"].append(str(cand.relative_to(repo)))
     fdir = repo / "docs" / "features"
     if fdir.is_dir():
+        rows = plan_rows(repo, out["plans"])
+        legacy = legacy_phases(repo)
         for f in sorted(fdir.glob("*.md")):
             if f.name.lower() == "readme.md":
                 continue
@@ -686,7 +769,7 @@ def inventory(repo: Path) -> dict:
                     "file": str(f.relative_to(repo)),
                     "title": meta.get("title"),
                     "status": meta.get("status"),
-                    "phase": meta.get("phase"),
+                    "phase": feature_phase(f.name, meta, rows, legacy),
                     "plan": meta.get("plan"),
                     "component": meta.get("component"),
                     "error": err,
@@ -696,6 +779,46 @@ def inventory(repo: Path) -> dict:
     if wdir.is_dir():
         out["worklog"] = [str(p.relative_to(repo)) for p in sorted(wdir.rglob("*.md"))]
     return out
+
+
+def plan_rows(repo: Path, plans: list[str]) -> list[tuple[str, str]]:
+    """(legacy id, row text) for each numbered table row of the old plans: `plan/3` for docs/plan.md's row
+    `| 3. Actions … |`, `<name>/3` for a docs/plans/<name>.md row."""
+    out = []
+    for rel in plans:
+        stem = "plan" if Path(rel).name.lower() in ("plan.md",) else Path(rel).stem
+        try:
+            text = (repo / rel).read_text()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = re.match(r"^\|\s*(?:\[)?(?:Phase |Step )?(\d+[a-z]?)[.:)\s]", line, re.I)
+            if m:
+                out.append((f"{stem}/{m.group(1)}", line))
+    return out
+
+
+def legacy_phases(repo: Path) -> dict[str, str]:
+    """legacy id → epic/NN-slug, from the PHASE.md files' legacy_ids (an epic/ that a setup has begun)."""
+    out = {}
+    for pf in sorted((repo / "epic").glob("*/PHASE.md")) if (repo / "epic").is_dir() else []:
+        for lid in split(pf.read_text())[0].get("legacy_ids") or []:
+            out[str(lid)] = f"epic/{pf.parent.name}"
+    return out
+
+
+def feature_phase(name: str, meta: dict, rows: list[tuple[str, str]], legacy: dict[str, str]) -> str:
+    """Where a docs/features file goes: its v1 `phase:`/`plan:`, else the old plan row that links it or names its
+    number, mapped to the epic/ phase whose legacy_ids hold it when there is one; else `unplaced`."""
+    m = TASK_FILE_RE.match(name)
+    lid = next((str(meta[k]) for k in ("phase", "plan") if meta.get(k) not in (None, "")), None)
+    if not lid and m:
+        num = m.group("number")
+        pat = re.compile(rf"features/{re.escape(name)}|\bfeatures?\s+{num}\b", re.I)
+        lid = next((rid for rid, line in rows if pat.search(line)), None)
+    if not lid:
+        return "unplaced"
+    return f"{lid} -> {legacy[lid]}" if lid in legacy else lid
 
 
 def file_dates(repo: Path, rel: str) -> tuple[str | None, str | None, str | None]:
@@ -747,6 +870,8 @@ def migrate_feature(
     in_place = src.resolve() == dest.resolve()
     if to.name == BACKLOG:
         find_phase_dir(repo, BACKLOG)
+    elif move_only:  # the move commit holds renames only; the PHASE.md comes with the convert commit
+        to.mkdir(parents=True, exist_ok=True)
     elif not (to / "PHASE.md").is_file():
         raise SystemExit(f"{to.relative_to(repo)}/PHASE.md does not exist: write the phase first (new-phase)")
     if move_only:
@@ -787,7 +912,7 @@ def migrate_feature(
         values[key] = None
     values["reporter"] = meta.get("reporter") or reporter_for(repo, reporter)
     values["created"] = str(meta.get("created") or created or today())
-    values["updated"] = today()
+    values["updated"] = max(today(), values["created"])
     if not keep_title and meta.get("title"):
         titled = area_title(repo, meta.get("component"), str(meta["title"]))
         if titled != meta["title"]:
@@ -828,9 +953,27 @@ LIVE_CHECK_RE = re.compile(
 )
 
 
+# A check about the future or a recurring duty is never done at migration time, even on a done feature.
+FUTURE_CHECK_RE = re.compile(
+    r"\b(?:before (?:the |its |their |a |an )?(?:\d{4}-\d{2}|\d{1,2} \w+ \d{4}|\w+ \d{4}|[^.;]*?\b(?:end|expir\w*|"
+    r"deadline|renewal|rotation|cut-?off|sunset|retirement|eol)\b)|by (?:the )?(?:\d{4}-\d{2}|end of|\w+ \d{4})|"
+    r"every (?:day|night|week|month|quarter|year|time|run|release|\d+)|each (?:day|week|month|quarter|year|release)|"
+    r"re-?appl(?:y|ied|ies)|re-?run (?:each|every)|renew(?:s|ed|al)?|re-?new(?:ed)?|"
+    r"next (?:day|week|month|quarter|year|release|renewal|rotation|run|time|cycle)|annual(?:ly)?|yearly|monthly|"
+    r"weekly|recurring|periodic(?:ally)?|from now on)\b",
+    re.I,
+)
+
+
+def stays_open(item: str) -> bool:
+    """A Done when item that migration leaves unticked on a done feature: a live check or a future/recurring one."""
+    return bool(LIVE_CHECK_RE.search(item) or FUTURE_CHECK_RE.search(item))
+
+
 def checkboxes_in_done_when(text: str) -> str:
     """Plain bullets under ## Done when become `- [ ]`, or `- [x]` when the task is done, except live checks (a real
-    site, the cluster, the owner, after a deploy), which stay unticked until something shows them done."""
+    site, the cluster, the owner, after a deploy) and future or recurring ones (before <date>, every …, re-applied,
+    renewed, next …), which stay unticked until something shows them done."""
     meta = split(text)[0]
     done = meta.get("status") == "done"
     out, inside, fence = [], False, False
@@ -841,7 +984,7 @@ def checkboxes_in_done_when(text: str) -> str:
             fence = not fence
         bm = re.match(r"^([-*+]|\d+[.)])\s+(?!\[[ xX]\])(.*)$", line)
         if inside and not fence and bm:
-            mark = "x" if done and not LIVE_CHECK_RE.search(bm.group(2)) else " "
+            mark = "x" if done and not stays_open(bm.group(2)) else " "
             line = f"- [{mark}] {bm.group(2)}"
         elif (
             inside
@@ -850,7 +993,7 @@ def checkboxes_in_done_when(text: str) -> str:
             and line.strip()
             and not re.match(r"^\d+[.)]", line)
         ):
-            mark = "x" if done and not LIVE_CHECK_RE.search(line) else " "
+            mark = "x" if done and not stays_open(line) else " "
             line = f"- [{mark}] {line.strip()}"
         out.append(line)
     return "\n".join(out)
@@ -884,51 +1027,119 @@ def fold_work_log(text: str, login: str) -> str:
 
 
 # PRs ----------------------------------------------------------------------------------
+# gh pages through GraphQL up to --limit; 200 missed the older PRs of a repo with ~450 (platform-wardens).
+PR_LIMIT = "10000"
+PR_FIELDS = "number,title,headRefName,mergedAt,url,files,isCrossRepository"
+# This repo's own task branches: a factory job (factory/NNN-slug) or a portfolio-map write (portfolio/feature-NNN-…).
+OWN_BRANCH_RE = re.compile(r"^(?:factory/|portfolio/(?:[a-z]+-)*)(\d{3,})-")
+BRANCH_TASK_RE = re.compile(r"(?:^|/)(\d{3,})-([a-z0-9][a-z0-9-]*)$")
+
+
 def merged_prs(repo: Path, since: str | None) -> list[dict]:
-    q = [
-        "gh",
-        "pr",
-        "list",
-        "--state",
-        "merged",
-        "--limit",
-        "200",
-        "--json",
-        "number,title,headRefName,mergedAt,url,files",
-    ]
+    q = ["gh", "pr", "list", "--state", "merged", "--limit", PR_LIMIT, "--json", PR_FIELDS]
     if since:
         q += ["--search", f"merged:>={since}"]
-    out = subprocess.run(q, cwd=repo, capture_output=True, text=True, timeout=120, check=True).stdout
+    out = subprocess.run(q, cwd=repo, capture_output=True, text=True, timeout=900, check=True).stdout
     return [pr_tasks(pr) for pr in json.loads(out or "[]")]
 
 
+def pr_by_number(repo: Path, number: int) -> dict | None:
+    """One PR of this repo by number (a PR a task cites, in case the list missed it); None when it isn't merged."""
+    try:
+        out = subprocess.run(
+            ["gh", "pr", "view", str(number), "--json", PR_FIELDS + ",state"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=True,
+        ).stdout
+        pr = json.loads(out or "{}")
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return None
+    return pr_tasks(pr) if pr.get("state") == "MERGED" else None
+
+
 def pr_tasks(pr: dict) -> dict:
-    """Add `tasks` (the task numbers the PR's branch, title or epic/ and docs/features/ files name) and flatten files."""
-    named = set(re.findall(r"(?:^|[^\d])(\d{3})(?=[-_ :)]|$)", pr.get("headRefName") or ""))
+    """Add `named` (task numbers this repo's own task branch or the title names), `branch_refs` ((number, slug) of a
+    `*/NNN-slug` branch, counted only when the slug is the task's), `task_files` (numbers of the epic/ and
+    docs/features/ files it changes), `tasks` (all of them), `file_stats` (path -> (additions, deletions)), and
+    flatten `files`. A branch from a fork names nothing."""
+    branch = "" if pr.get("isCrossRepository") else (pr.get("headRefName") or "")
+    named = {m.group(1)} if (m := OWN_BRANCH_RE.match(branch)) else set()
     named |= set(re.findall(r"\b(?:task|feature)\s+(\d{3,})\b", pr.get("title") or "", re.I))
-    files = [f.get("path", "") if isinstance(f, dict) else str(f) for f in pr.get("files") or []]
+    refs = [(m.group(1), m.group(2))] if (m := BRANCH_TASK_RE.search(branch)) else []
+    raw = pr.get("files") or []
+    files = [f.get("path", "") if isinstance(f, dict) else str(f) for f in raw]
+    stats = {
+        f["path"]: (int(f.get("additions") or 0), int(f.get("deletions") or 0))
+        for f in raw
+        if isinstance(f, dict) and "path" in f and ("additions" in f or "deletions" in f)
+    }
     in_files = set()
     for path in files:
         fm = TASK_FILE_RE.match(Path(path).name)
         if fm and path.startswith(("epic/", "docs/features/")):
             in_files.add(fm.group("number"))
     pr["named"] = sorted(named)
+    pr["branch_refs"] = refs
     pr["task_files"] = sorted(in_files)
-    pr["tasks"] = sorted(named | in_files)
+    pr["tasks"] = sorted(named | in_files | {n for n, _ in refs})
+    pr["file_stats"] = stats
     pr["files"] = files[:100]
     return pr
 
 
 def open_prs(repo: Path) -> list[dict]:
     out = subprocess.run(
-        ["gh", "pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,url,files"],
+        ["gh", "pr", "list", "--state", "open", "--limit", "500", "--json", PR_FIELDS.replace(",mergedAt", "")],
         cwd=repo,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=300,
         check=True,
     ).stdout
     return [pr_tasks(pr) for pr in json.loads(out or "[]")]
+
+
+def slug_matches(branch_slug: str, slug: str) -> bool:
+    """A branch's slug is the task's: the same, or one is the other plus more words (two words at least)."""
+    return (
+        branch_slug == slug
+        or branch_slug.startswith(slug + "-")
+        or (slug.startswith(branch_slug + "-") and len(branch_slug.split("-")) >= 2)
+    )
+
+
+CITE_RE = re.compile(
+    r"(?<![\w/#])(?:(?P<repo>[A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])(?P<sp> (?:PR )?|)|PR )?#(?P<n>\d+)\b"
+)
+
+
+HYPHENATED_WORDS = frozenset(
+    "follow-up follow-ups end-to-end re-run sign-in set-up roll-out built-in add-on one-off e.g i.e etc. "
+    "check-in hand-off write-up clean-up opt-in opt-out".split()
+)
+
+
+def cited_prs(body: str, own: set[str], known: set[str]) -> set[int]:
+    """This repo's PR numbers a task cites. `<repo>#N` and `<repo> #N` (a repo-like name: one with -, _ or ., or a
+    repo docs/project.yaml relates to) are that repo's PR; a bare `#N` is this repo's, unless an earlier reference on
+    the same line named another repo (`infra-local #129, seen on #62`)."""
+    out = set()
+    for line in re.sub(r"^#+ .*$", "", body or "", flags=re.M).splitlines():
+        ctx = None  # the repo the line's last explicit reference named
+        for m in CITE_RE.finditer(line):
+            r, sp = m.group("repo"), m.group("sp")
+            explicit = bool(r) and (
+                sp == "" or r in own or r in known or (re.search(r"[-_.]", r) and r.lower() not in HYPHENATED_WORDS)
+            )
+            if explicit:
+                ctx = r
+            repo = ctx if explicit or ctx else None
+            if repo is None or repo in own:
+                out.add(int(m.group("n")))
+    return out
 
 
 # Titles -------------------------------------------------------------------------------
@@ -1035,8 +1246,32 @@ def path_history(repo: Path, rel: str) -> list[dict]:
     return hist
 
 
-def first_plan(repo: Path, hist: list[dict]) -> dict:
-    """What the file said before it reached epic/: path, date, title, status, phase."""
+PLAN_PATHS = ("docs/plan.md", "PLAN.md", "docs/plans")
+
+
+def oldest_commit(repo: Path, *args: str) -> tuple[str | None, str | None]:
+    """(date, first file) of the oldest commit `git log <args>` lists."""
+    try:
+        out = git(repo, "log", "--format=@%as", "--name-only", *args)
+    except subprocess.CalledProcessError:
+        return None, None
+    best: tuple[str | None, str | None] = (None, None)
+    cur = None
+    for line in out.splitlines():
+        if line.startswith("@"):
+            cur = line[1:].strip()
+            if best[0] is None or cur <= best[0]:
+                best = (cur, None)
+        elif line.strip() and cur == best[0] and best[1] is None:
+            best = (cur, line.strip())
+    return best
+
+
+def first_plan(repo: Path, hist: list[dict], number: str | None = None, slug: str | None = None) -> dict:
+    """What the file said before it reached epic/ (path, title, status, phase) and when the work was first planned:
+    the oldest of the file's first commit (renames followed, and any file of the same number in docs/features/ or
+    epic/, for a rename git lost) and the first commit that added the old plan row naming it (its link or title).
+    An onboarding PR that wrote the feature file from an older plan row is not the plan's date."""
     if not hist:
         return {}
     first = hist[-1]
@@ -1048,6 +1283,20 @@ def first_plan(repo: Path, hist: list[dict]) -> dict:
         except subprocess.CalledProcessError:
             meta = {}
         out.update({k: meta.get(k) for k in ("title", "status", "phase", "plan") if meta.get(k) is not None})
+    if number:
+        same, _ = oldest_commit(
+            repo, "--diff-filter=A", "--", f":(glob)docs/features/{number}-*.md", f":(glob)epic/**/{number}-*.md"
+        )
+        if same and same < out["date"]:
+            out["date"] = same
+        needles = [f"{number}-{slug}"] if slug else []
+        if len(str(out.get("title") or "")) >= 12:
+            needles.append(str(out["title"]))
+        for needle in needles:
+            for plan in PLAN_PATHS:
+                d, f = oldest_commit(repo, f"-S{needle}", "--", plan)
+                if d and d < out["date"]:
+                    out["date"], out["path"] = d, f or plan
     return out
 
 
@@ -1076,6 +1325,50 @@ def commits_naming(repo: Path, number: str) -> list[str]:
     return [line for line in out.splitlines() if line]
 
 
+REMOVAL_TITLE_RE = re.compile(
+    r"^(?:[\w./-]+:\s*)?(?:remove|delete|drop|destroy|revert|retire|deprecate|decommission|tear down|clean up)\b", re.I
+)
+
+
+def removal_only(pr: dict, paths: list[dict]) -> bool:
+    """The PR's diff only deletes, in the files the task names (or in all its code files when it touches none of
+    them): infra-azure #29 deleting a resource group didn't build the task that cites it."""
+    stats = pr.get("file_stats") or {}
+    files = code_files(list(stats))
+    if not files:
+        return False
+    named = [p["path"].rstrip("/") for p in paths]
+    rel = [f for f in files if any(f == n or f.startswith(n + "/") for n in named)] or files
+    added, deleted = sum(stats[f][0] for f in rel), sum(stats[f][1] for f in rel)
+    if added == 0:
+        return deleted > 0
+    # a PR titled as a removal that takes out more than it adds (a line commented out, a stub left behind)
+    return bool(REMOVAL_TITLE_RE.match(pr.get("title") or "")) and deleted > added
+
+
+def own_names(repo: Path) -> set[str]:
+    """The names this repo goes by in a `<repo>#N`: its GitHub name, its folder and docs/project.yaml's name."""
+    try:
+        pname = (yaml.safe_load((repo / "docs" / "project.yaml").read_text()) or {}).get("name")
+    except (OSError, yaml.YAMLError):
+        pname = None
+    return {x for x in (repo_name(repo), repo.name, pname) if x}
+
+
+def known_repos(repo: Path) -> set[str]:
+    """Other repos' names: docs/project.yaml's relations and every `<name>#N` written anywhere in epic/."""
+    out = set()
+    try:
+        data = yaml.safe_load((repo / "docs" / "project.yaml").read_text()) or {}
+        out |= {str(r["repo"]) for r in data.get("relations") or [] if isinstance(r, dict) and r.get("repo")}
+    except (OSError, yaml.YAMLError, AttributeError):
+        pass
+    for f in (repo / "epic").rglob("*.md") if (repo / "epic").is_dir() else []:
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            out |= set(re.findall(r"(?<![\w/])([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9])#\d+\b", f.read_text()))
+    return out
+
+
 def code_files(files: list[str]) -> list[str]:
     return [f for f in files if not f.startswith(("epic/", "docs/")) and not f.endswith(".md")]
 
@@ -1088,21 +1381,16 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
     slug = TASK_FILE_RE.match(Path(t["file"]).name).group("slug")
     slug_words = slug.split("-")
 
-    try:
-        pname = (yaml.safe_load((repo / "docs" / "project.yaml").read_text()) or {}).get("name")
-    except (OSError, yaml.YAMLError):
-        pname = None
-    names_of_repo = {repo_name(repo), repo.name, pname}
-    cited = {
-        int(n)
-        for r, n in re.findall(r"(?<![\w/])([A-Za-z0-9_.-]+)?#(\d+)\b", re.sub(r"^#+ .*$", "", t["body"], flags=re.M))
-        if not r or r in names_of_repo
-    }
+    cited = cited_prs(t["body"], own_names(repo), known_repos(repo))
 
     def mine(pr):
-        """Named in the branch or title, cited in the task (`#57`, `<repo>#57`), the branch is the task's slug, or a
-        focused PR that changes its file."""
+        """Named by this repo's task branch (`factory/NNN-…`) or the title, cited in the task (`#57`, `<repo>#57`),
+        a `*/NNN-slug` branch whose slug is the task's (a bare number in another branch is not enough: homelab-gitops
+        deploys other repos' features on their numbers), the branch is the task's slug, or a focused PR that changes
+        its file."""
         if num in pr.get("named", []) or pr["number"] in cited:
+            return True
+        if any(n == num and slug_matches(rest, slug) for n, rest in pr.get("branch_refs", [])):
             return True
         branch = (pr.get("headRefName") or "").rsplit("/", 1)[-1]
         if len(slug_words) >= 2 and (
@@ -1115,6 +1403,7 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
         touched = bool(names & set(pr["files"])) or num in pr.get("task_files", [])
         return touched and len(pr.get("task_files", [])) <= 2
 
+    paths = mentioned_paths(repo, t["body"])
     built = [
         {
             "number": pr["number"],
@@ -1123,6 +1412,8 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
             "branch": pr.get("headRefName"),
             "code_files": code_files(pr["files"])[:10],
             "code_changes": len(code_files(pr["files"])),
+            "cited": pr["number"] in cited,
+            "removal_only": removal_only(pr, paths),
         }
         for pr in (merged or [])
         if mine(pr)
@@ -1138,9 +1429,8 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
         if mine(pr)
     ]
     done, total, _ = checklist(sec(t["secs"], "Done when"))
-    paths = mentioned_paths(repo, t["body"])
     status = str(t["meta"].get("status") or "todo")
-    shipped = [b for b in built if b["code_changes"]]
+    shipped = [b for b in built if b["code_changes"] and not b["removal_only"]]  # a removal builds nothing
     if status == "done" or (shipped and (total == 0 or done == total)):
         inflight_work = [b for b in inflight if b["code_changes"]]  # a docs-only PR doesn't reopen finished work
     else:
@@ -1151,6 +1441,12 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
         hint, why = "blocked", "blocked in the file; keep it while the reason in its comments still holds"
     elif shipped and (total == 0 or done == total) and not inflight_work:
         hint, why = "done", f"merged with code changes in {', '.join('#%d' % b['number'] for b in shipped)}"
+    elif not shipped and not inflight_work and total and done == total and all(p["exists"] for p in paths):
+        hint, why = (
+            "check",
+            "no PR names it, but every check is ticked and the files it names exist: read the code, it may have been "
+            "built before PRs were used",
+        )
     elif shipped or inflight_work or (total and done):
         bits = []
         if shipped:
@@ -1165,8 +1461,11 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
     elif paths and all(p["exists"] for p in paths) and status == "todo":
         hint, why = "check", "no PR names it, but every file it names exists: read them, it may be built"
     else:
-        hint, why = status, "no PR or commit names it"
-    first_merge = min((b["merged"] for b in built if b["merged"]), default=None)
+        hint, why = status, "no PR builds it" if built else "no PR or commit names it"
+    removals = [b for b in built if b["removal_only"]]
+    if removals:
+        why += "; cited, removal only: " + ", ".join("#%d" % b["number"] for b in removals)
+    first_merge = min((b["merged"] for b in built if b["merged"] and not b["removal_only"]), default=None)
     created = str(t["meta"].get("created") or "")
     return {
         "file": t["file"],
@@ -1177,7 +1476,7 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
         "component": t["meta"].get("component"),
         "status": status,
         "checks": [done, total],
-        "planned": first_plan(repo, hist),
+        "planned": first_plan(repo, hist, num, slug),
         "merged_prs": built,
         "open_prs": inflight,
         "commits": commits_naming(repo, num),
@@ -1197,14 +1496,20 @@ def evidence(repo: Path, files: list[str], remote: bool, only_open: bool = False
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
             print(f"warning: gh failed ({exc}); PRs not checked", file=sys.stderr)
     wanted = {str(Path(f)) for f in files}
-    out = []
-    for t in doc["tasks"]:
-        if wanted and t["file"] not in wanted and str(repo / t["file"]) not in wanted:
-            continue
-        if only_open and not is_open(t):
-            continue
-        out.append(task_evidence(repo, t, merged, opened))
-    return out
+    tasks = [
+        t
+        for t in doc["tasks"]
+        if (not wanted or t["file"] in wanted or str(repo / t["file"]) in wanted) and not (only_open and not is_open(t))
+    ]
+    if merged is not None:  # a PR a task cites but the list doesn't hold: ask for it by number
+        own, known = own_names(repo), known_repos(repo)
+        have = {pr["number"] for pr in merged}
+        missing = sorted({n for t in tasks for n in cited_prs(t["body"], own, known)} - have)
+        for n in missing[:100]:
+            pr = pr_by_number(repo, n)
+            if pr:
+                merged.append(pr)
+    return [task_evidence(repo, t, merged, opened) for t in tasks]
 
 
 def repo_name(repo: Path) -> str:
@@ -1269,6 +1574,9 @@ def history_body(ev: dict, now: str | None, repo_name: str) -> str:
         parts = []
         for b in ev["merged_prs"]:
             files = ", ".join(b["code_files"][:3]) + (" …" if b["code_changes"] > 3 else "")
+            if b.get("removal_only"):
+                parts.append(f"{repo_name}#{b['number']} merged {b['merged']} (cited, removal only: {files})")
+                continue
             parts.append(
                 f"{repo_name}#{b['number']} merged {b['merged']}" + (f" ({files})" if files else " (docs only)")
             )
@@ -1380,6 +1688,11 @@ SECTION_ALIASES = {
     "alternatives": "Considered options",
     "alternatives considered": "Considered options",
     "options": "Considered options",
+    "options not chosen": "Considered options",
+    "options rejected": "Considered options",
+    "rejected options": "Considered options",
+    "rejected alternatives": "Considered options",
+    "alternatives rejected": "Considered options",
     "decision outcome": "Decision",
     "the decision": "Decision",
     "background": "Context",
@@ -1553,8 +1866,28 @@ def adr_new(
     path.write_text(front(meta).replace(f"id: {aid}\n", f'id: "{aid}"\n') + body)
     if node:
         add_decision_link(repo, repo / node, path, title)
-    adr_index(repo)
+    adr_index_add(repo, path)
     return path
+
+
+def adr_index_add(repo: Path, adr: Path) -> Path:
+    """Add only this ADR's row to docs/adr/README.md (after the last row), leaving the other rows as they are;
+    `adr index` is the full rewrite. Without an index or a table yet, this writes the whole index."""
+    idx = adr_dir(repo) / "README.md"
+    text = idx.read_text() if idx.exists() else ""
+    lines = text.rstrip("\n").split("\n")
+    start = next((i for i, x in enumerate(lines) if re.match(r"^\|\s*ADR\s*\|", x)), None)
+    if start is None or not (adr_dir(repo) / "template.md").exists():
+        return adr_index(repo)
+    if f"]({adr.name})" in text:
+        return idx
+    a = adr_meta(adr)
+    end = start
+    while end < len(lines) and lines[end].startswith("|"):
+        end += 1
+    row = f"| [{a['id']}]({a['file']}) | {cell(a['title'])} | {a['status']} | {a['date']} |"
+    idx.write_text("\n".join(lines[:end] + [row] + lines[end:]).rstrip("\n") + "\n")
+    return idx
 
 
 def _adr_status(raw: str) -> tuple[str, str | None]:
@@ -1599,6 +1932,9 @@ def convert_adr(text: str, fid: str, owner: str, repo: str, git_date: str | None
         mm = re.match(r"^\s*[-*]?\s*\*\*([^*]+):\*\*\s*(.*)$", lines[i])
         if mm:
             key, val = mm.group(1).strip().lower(), mm.group(2).strip()
+            while i + 1 < len(lines) and is_continuation(lines[i + 1]):  # the paragraph's next lines belong to it
+                i += 1
+                val = f"{val} {lines[i].strip()}".strip()
             if key == "status":
                 status, d2 = _adr_status(val)
                 date = date or d2
@@ -1658,6 +1994,12 @@ def convert_adr(text: str, fid: str, owner: str, repo: str, git_date: str | None
     head = front(fm).replace(f"id: {fid}\n", f'id: "{fid}"\n').replace(f'id: "{fid}"\n', f'id: "{fid}"\n')
     lead = ("\n".join(kept) + "\n\n") if kept else ""
     return head + f"\n# {fid}. {title}\n\n" + lead + out.strip("\n") + "\n", notes
+
+
+def is_continuation(line: str) -> bool:
+    """A line that carries on a `**Key:** value` paragraph: not blank, not a new key, heading, list item or table."""
+    s = line.strip()
+    return bool(s) and not re.match(r"^(?:[-*+]\s|\d+[.)]\s|#|\||\*\*[^*]+:\*\*|>)", s)
 
 
 def reorder_sections(body: str) -> str:
@@ -1809,6 +2151,21 @@ def decided_gaps(n: dict) -> list[str]:
 
 
 # CLI ----------------------------------------------------------------------------------
+def epic_file(repo: Path, name: str) -> Path:
+    """A file argument: absolute, relative to the repo root, or relative to the current directory when that lands
+    under <repo>/epic/ (a command run from inside epic/ or a phase folder)."""
+    p = Path(name)
+    if p.is_absolute():
+        return p.resolve()
+    from_repo = (repo / p).resolve()
+    if from_repo.is_file():
+        return from_repo
+    from_cwd = (Path.cwd() / p).resolve()
+    if from_cwd.is_file() and from_cwd.is_relative_to((repo / "epic").resolve()):
+        return from_cwd
+    return from_repo
+
+
 def cmd_status(repo: Path, as_json: bool, only_open: bool = False) -> int:
     doc = load(repo)
     if only_open:
@@ -1825,6 +2182,7 @@ def cmd_status(repo: Path, as_json: bool, only_open: bool = False) -> int:
                         {
                             "dir": p["dir"],
                             "num": p["num"],
+                            "ordinal": p.get("ordinal"),
                             "title": p["meta"].get("title"),
                             "status": p["meta"].get("status"),
                             "status_files": p["status_files"],
@@ -1858,9 +2216,9 @@ def cmd_status(repo: Path, as_json: bool, only_open: bool = False) -> int:
         e = doc["epic"]["meta"]
         print(f"EPIC  {e.get('title')}  [{e.get('status')}]  {e.get('summary', '')}")
     for p in doc["phases"]:
-        label = "backlog" if p["backlog"] else p["num"]
+        label = "backlog" if p["backlog"] else f"{p['ordinal']} ({p['num']})"
         print(
-            f"  PHASE {label:>7}  {STATUS_WORDS.get(p['status_files'], p['status_files']):<11} {p['meta'].get('title', p['dir'])}  ({p['dir']})"
+            f"  PHASE {label:>8}  {STATUS_WORDS.get(p['status_files'], p['status_files']):<11} {p['meta'].get('title', p['dir'])}  ({p['dir']})"
         )
         for t in p["tasks"]:
             done, total, _ = checklist(sec(t["secs"], "Done when"))
@@ -1981,17 +2339,24 @@ def main(argv: list[str] | None = None) -> int:
         print(new_task(repo, a).relative_to(repo))
         return 0
     if a.cmd == "set":
-        path = (repo / a.file) if not Path(a.file).is_absolute() else Path(a.file)
+        path = epic_file(repo, a.file)
         values = {}
         for pair in a.pairs:
-            key, _, raw = pair.partition("=")
+            key, eq, raw = pair.partition("=")
+            if not eq or not re.match(r"^[A-Za-z_][A-Za-z0-9_-]*$", key.strip()):
+                raise SystemExit(
+                    f"set: {pair!r} is not key=value (write status=todo; key= with nothing after it removes the key); "
+                    "nothing changed"
+                )
             values[key.strip()] = parse_value(raw)
-        values.setdefault("updated", today())
-        path.write_text(fm_set(path.read_text(), values))
+        text = path.read_text()
+        created = str(values.get("created") or split(text)[0].get("created") or "")
+        values.setdefault("updated", max(today(), created) if DATE_RE.match(created) else today())
+        path.write_text(fm_set(text, values))
         print(f"{path.relative_to(repo)}: set {', '.join(values)}")
         return 0
     if a.cmd == "comment":
-        path = (repo / a.file) if not Path(a.file).is_absolute() else Path(a.file)
+        path = epic_file(repo, a.file)
         body = a.body if a.body is not None else (Path(a.body_file).read_text() if a.body_file else sys.stdin.read())
         print(comment(path, a.login, a.source, a.ref, body))
         return 0
@@ -2102,11 +2467,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"evidence: {len(evs)} task(s), {n} whose status the repo contradicts (marked !)")
         return 0
     if a.cmd == "history":
-        rel = (
-            str((repo / a.file).resolve().relative_to(repo))
-            if not Path(a.file).is_absolute()
-            else str(Path(a.file).resolve().relative_to(repo))
-        )
+        target = epic_file(repo, a.file)
+        if not target.is_relative_to(repo):
+            raise SystemExit(f"{a.file} is not under {repo}")
+        rel = str(target.relative_to(repo))
         evs = evidence(repo, [rel], not a.no_remote)
         if not evs:
             raise SystemExit(f"{rel} is not a task file under epic/")
@@ -2130,5 +2494,16 @@ def main(argv: list[str] | None = None) -> int:
     return 2
 
 
+def cli() -> int:
+    """main() with every refusal on stderr as `error: …` and exit 1, so a refused write is never silent."""
+    try:
+        return main()
+    except SystemExit as exc:
+        if isinstance(exc.code, str):
+            print(f"error: {exc.code}", file=sys.stderr)
+            return 1
+        raise
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli())

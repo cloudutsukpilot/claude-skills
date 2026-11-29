@@ -64,8 +64,16 @@ epic/
 ```
 
 - **Phase folders** are `NN-slug`: a two-digit number (`00` to `99`) and a kebab-case slug. The number is the phase's
-  order and its id; the slug is only for people and may change (a rename is a `git mv`, the id stays). No two folders
+  sort key and its id; the slug is only for people and may change (a rename is a `git mv`, the id stays). No two folders
   share a number.
+- **Folder numbers are a sort key with gaps; people see ordinals.** Number phases in steps (`00`, `10`, `20` …) so a
+  phase can go between two others without renaming any folder: a phase between `10` and `20` is `15`. Nobody reads the
+  folder number as a count: the Progress table, `epic.py status` and the board show each phase's **ordinal**, 1, 2,
+  3 … over the non-backlog phases in folder order, so after inserting `15-…` the phases read 1, 2, 3, 4 while the
+  folders stay `00`, `10`, `15`, `20`. Commands and links still take the folder (`--phase 15`, `epic/15-slug/`), and
+  an ordinal is never written into a file name or front matter: it moves when a phase is inserted.
+- **Task numbers are repo-wide**, so a phase holds any number of tasks: `NNN` is not "phase NN, task N", and phase
+  `10` can hold `004`, `031` and `118`.
 - **`backlog/`** is the one folder without a number. It holds the tasks that ideation, the roadmap, an issue or a chat
   turned into drafts before anyone placed them. It always sorts last, is never `done`, and is a Story named *Backlog*
   in Jira, because a Sub-task needs a parent. Moving a task out of it is a `git mv`.
@@ -119,7 +127,7 @@ The repo's `type`, components, relations, Jira block and default coding tool sta
 | `agent` | no | The phase's coding tool, `claude` or `copilot`, over the project's (was `phases:` in `docs/project.yaml`) |
 | `legacy_ids` | no | The `portfolio/v1` ids this phase replaces (`[auto-claude-features/15]`), written by the migration so old links and `phase:` values still resolve during the transition. Removed in the plan's phase 6 |
 
-The phase's order is its folder number; there is no `order` key.
+The phase's order is its folder number (people see its ordinal, above); there is no `order` key.
 
 ### Task files only
 
@@ -191,17 +199,26 @@ can't drift from them:
 ## Progress
 
 <!-- epic:progress begin -->
-| Phase | Status | PRs | What is left |
-|---|---|---|---|
-| [30. Jira sync](30-jira-sync/PHASE.md) | Done | portfolio-map#57, infra-local#226, homelab-gitops#533 | Live check on a real site |
+| # | Phase | Status | PRs | What is left |
+|---|---|---|---|---|
+| 1 | [Read side and portfolio view](00-read-side/PHASE.md) | Done | portfolio-map#1 | — |
+| 2 | [Jira sync](30-jira-sync/PHASE.md) | Done | portfolio-map#57, infra-local#226, homelab-gitops#533 | Live check on a real site |
 <!-- epic:progress end -->
 ```
 
+Each row is, byte for byte, `| {ordinal} | [{title}]({dir}/PHASE.md) | {status} | {prs} | {left} |`: the ordinal
+counts the non-backlog phases from 1 in folder order (the backlog has no row), the link text is the title alone (no
+folder number), and every cell is escaped (`|` → `\|`, newlines → spaces); an empty `prs` or `left` is `—`.
+portfolio-map's `epic render` and `epic.py render` write the same bytes.
+
+**Legacy accept.** Before project-manager 0.3.3 the table was `| Phase | Status | PRs | What is left |` with the link
+text `{NN}. {title}` (`[30. Jira sync](30-jira-sync/PHASE.md)`). `epic check` and `render --check` still accept that
+table while repos move over, and report it stale only when its rows no longer match the phases; `render` always writes
+the new one, so the next commit that re-renders converts a repo.
+
 Every writer that changes a PHASE.md or a task's status re-renders it in the same commit (`portfolio-map epic render`
 locally), and `epic check` fails when it is stale. The status column is the phase's effective status as the repo
-alone gives it (files only, no job state), in words (`To do`, `In progress`, `Done`, `Blocked`, `Rejected`). The table
-keeps the shape `| Phase | Status | PRs | What is left |` with the number first, so the `portfolio/v1` plan parser
-(`plans.py`) still reads it during the transition. `## Waiting on the owner` stays hand-written, under the table.
+alone gives it (files only, no job state), in words (`To do`, `In progress`, `Done`, `Blocked`, `Rejected`). `## Waiting on the owner` stays hand-written, under the table.
 
 ### Comments
 
@@ -387,14 +404,14 @@ The source of truth is each repo: `docs/project.yaml` and this `epic/` folder. E
 ## Progress
 
 <!-- epic:progress begin -->
-| Phase | Status | PRs | What is left |
-|---|---|---|---|
-| [30. Jira sync](30-jira-sync/PHASE.md) | Done | portfolio-map#57, infra-local#226, homelab-gitops#533 | Live check on a real site |
-| [35. Read the epic layout](35-epic-reader/PHASE.md) | To do | — | Everything |
+| # | Phase | Status | PRs | What is left |
+|---|---|---|---|---|
+| 1 | [Jira sync](30-jira-sync/PHASE.md) | Done | portfolio-map#57, infra-local#226, homelab-gitops#533 | Live check on a real site |
+| 2 | [Read the epic layout](35-epic-reader/PHASE.md) | To do | — | Everything |
 <!-- epic:progress end -->
 
 ## Waiting on the owner
-- Phase 30: add the Atlassian API token in Settings → Jira accounts, then *Connect to Jira* and merge its PR.
+- Jira sync: add the Atlassian API token in Settings → Jira accounts, then *Connect to Jira* and merge its PR.
 
 ## Notes
 Design notes and decisions: homelab-gitops ADRs 0114, 0128 and 0129.
