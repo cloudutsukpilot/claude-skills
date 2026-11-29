@@ -3,7 +3,7 @@ title: "<one line, at most 120 characters>"
 summary: <one sentence: what it is, for a card>
 status: todo
 priority: medium
-component: <component id from docs/project.yaml>
+component: <the most specific area, sub-area or repo component (reference/areas.md)>
 assignee: <login>
 reporter: <who asked for it>
 labels: []

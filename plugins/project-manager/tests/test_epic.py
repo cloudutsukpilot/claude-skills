@@ -241,6 +241,33 @@ class EpicTest(unittest.TestCase):
         self.assertIn("schema must be portfolio/v2", out)
         self.assertIn("plan is refused", out)
 
+    def test_areas_catalogue_is_consistent(self):
+        cat = epic.load_areas()
+        ids = [a["id"] for a in cat["areas"]] + [s["id"] for a in cat["areas"] for s in a["sub"]]
+        self.assertEqual(len(ids), len(set(ids)), "area and sub-area ids are unique")
+        for i in ids:
+            self.assertRegex(i, r"^[a-z0-9][a-z0-9-]*$")
+        areas = {a["id"] for a in cat["areas"]}
+        for t in cat["types"].values():
+            self.assertLessEqual(set(t["areas"]) | set(t.get("optional", [])), areas)
+        self.assertLessEqual({s["area"] for s in cat["feature_template"]}, areas)
+        for a in cat["areas"]:
+            for s in a["sub"]:
+                self.assertTrue(s["id"].startswith(("obs-" if a["id"] == "observability" else a["id"] + "-")), s["id"])
+                self.assertTrue(s.get("signals"), s["id"])
+
+    def test_areas_match(self):
+        hits = [h[1] for h in epic.match_areas("Add a collapsible sidebar with filters", self.repo)]
+        self.assertEqual(hits[0], "ui-sidebar")
+        hits = [h[1] for h in epic.match_areas("add an index for the slow query on jobs", self.repo)]
+        self.assertEqual(hits[0], "data-indexing")
+        hits = [h[1] for h in epic.match_areas("rotate the GitHub App secret used by CI", self.repo)]
+        self.assertIn("cicd-secrets", hits[:2])
+        code, out = run(*self.r, "areas")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"\[x\] ui\s+UI")
+        self.assertRegex(out, r"\[ \] ui-sidebar")
+
 
 if __name__ == "__main__":
     unittest.main()

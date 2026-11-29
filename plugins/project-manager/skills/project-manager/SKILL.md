@@ -1,6 +1,6 @@
 ---
 name: project-manager
-description: Keep a repo's plan in its epic/ folder (portfolio-map's portfolio-epic/v1 format) - one epic/EPIC.md for the repo (a Jira Epic), one epic/NN-slug/ folder per phase with its PHASE.md (a Story), one epic/NN-slug/NNN-slug.md file per task (a Sub-task), each written like a Jira issue with status, assignee, reporter, a Done when checklist and comments. Three modes. setup puts a repo on the layout - a new repo from its README and code, or an onboarded repo whose docs/plan.md, docs/plans/*, docs/features/* and docs/worklog/* are moved into epic/ with git mv and removed. update brings every Epic, Phase and Task status, PR list, checklist and what-is-left up to date from merged and open PRs and the factory. place analyses a feature request in a repo that has epic/, finds its phase and task (or makes them) and writes the task file in the work's branch before any work starts. Use when the user runs /project-manager setup | update | place | check | status, asks to "set this repo up with epic folders", "move the plan into epic/", "migrate docs/features", "update the epic statuses", "refresh the plan", "where does this request go", or asks for any feature or change in a repo that has an epic/ folder.
+description: Keep a repo's plan in its epic/ folder (portfolio-map's portfolio-epic/v1 format) - one epic/EPIC.md for the repo (a Jira Epic), one epic/NN-slug/ folder per phase with its PHASE.md (a Story), one epic/NN-slug/NNN-slug.md file per task (a Sub-task), each written like a Jira issue with status, assignee, reporter, a Done when checklist and comments. Every task lands in a standard area and sub-area (UI - sidebar, UI - tabs, Backend - APIs, Backend - request processing, Database - schema, Database - indexing, CI/CD - workflows, CI/CD - secrets …) that is a component in docs/project.yaml, and a feature (a phase) splits into one task per area. Three modes. setup puts a repo on the layout - a new repo from its README and code, or an onboarded repo whose docs/plan.md, docs/plans/*, docs/features/* and docs/worklog/* are moved into epic/ with git mv and removed. update brings every Epic, Phase and Task status, PR list, checklist and what-is-left up to date from merged and open PRs and the factory. place analyses a feature request in a repo that has epic/, finds its phase and task (or makes them) and writes the task file in the work's branch before any work starts. Use when the user runs /project-manager setup | update | place | check | status, asks to "set this repo up with epic folders", "move the plan into epic/", "migrate docs/features", "update the epic statuses", "refresh the plan", "where does this request go", or asks for any feature or change in a repo that has an epic/ folder.
 ---
 
 # project-manager
@@ -22,11 +22,12 @@ root>`: write the full command every time (a shell variable holding a command do
 | `$PLUGIN/reference/setup.md` | setup |
 | `$PLUGIN/reference/update.md` | update |
 | `$PLUGIN/reference/place.md` | place, and every feature request in a repo with `epic/` |
+| `$PLUGIN/reference/areas.md` | setup and place: the standard areas and sub-areas (`templates/areas.yaml`) a task's component comes from, and how a feature splits into one task per area |
 | `$PLUGIN/templates/` | EPIC.md, PHASE.md, task.md, epic-README.md, project.yaml, `types/<type>.yaml` |
 
 `E` commands: `status [--json]`, `check`, `render [--check]`, `next`, `new-phase`, `new-task`, `set FILE k=v …`,
 `comment FILE --login --source [--ref] --body`, `inventory`, `migrate-feature SRC --to epic/NN-slug`,
-`prs [--since]`. `E --help` explains each.
+`prs [--since]`, `areas [--match TEXT]`. `E --help` explains each.
 
 ## 1. Pick the mode
 
@@ -49,6 +50,8 @@ The repo is the current directory's git root unless the user names one (`setup .
 - **One branch, one PR.** Never commit to the default branch. Placement and update ride in the work's own branch
   when there is one; a standalone setup or update gets its own branch and PR. Use the git-operations skill to
   commit, push and open the PR when it is available. Never merge unless the user's instructions allow it.
+- **Areas on tasks, features as phases.** A task's `component:` is the most specific area, sub-area or repo
+  component that fits (`reference/areas.md`); a phase is a feature or big task, never "all the UI work".
 - **Paths are ids.** Phase folders `NN-slug`, task files `NNN-slug.md` with a number unique in the repo (`E next`,
   which also counts open PRs). Never renumber a task; move one between phases with `git mv` only when the user asks.
 - **Logins, not emails.** `assignee`, `reporter`, `owner` and comment logins are GitHub logins.

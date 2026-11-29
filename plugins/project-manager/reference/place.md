@@ -11,9 +11,11 @@ carries the task file, so the PR that delivers the work is the one that marks it
 Before placing it, know:
 
 - **what** the user wants, as one line a task title could hold, and what "done" looks like (observable checks);
-- **which component** of `docs/project.yaml` it touches;
-- **how big** it is: one PR (a task), several PRs that belong together (a phase with several tasks), or a check of a
-  task that already exists.
+- **which area and sub-area** each part lands in (`reference/areas.md`): `E areas --match "<the request>"` ranks
+  the sub-areas and repo components its words point to; a named file or folder wins (the component whose `path`
+  holds it). Use the repo's component when it has one, else the standard sub-area id;
+- **how big** it is: one area and one PR (a task), several areas or PRs that belong together (a phase with one task
+  per area, in the order of areas.md's *How a feature splits*), or a check of a task that already exists.
 
 Skip placement only for: questions, reviews, explanations, investigations that change no file, a one-line typo fix,
 and changes to the `epic/` files themselves. Say in one line that you skipped it and why.
@@ -30,13 +32,16 @@ and changes to the `epic/` files themselves. Say in one line that you skipped it
 4. **The backlog** (`epic/backlog/`) only for an idea the user wants recorded but not built now.
 
 Write the placement in one line and carry on without waiting: *Placing this as task 034 "Retry a failed sync" in
-phase 30 (Jira sync), component backend.* Stop and ask only when no phase fits and the request looks like the start
+phase 30 (Jira sync), area Backend - integrations (`backend-integrations`).* For a feature that splits, one line per
+task. Stop and ask only when no phase fits and the request looks like the start
 of a new phase, or when two phases fit equally.
 
 ## 3. Write the task file
 
 On the branch for the work (create it first; never on the default branch):
 
+- a sub-area the repo doesn't list yet: add it to `docs/project.yaml` (`{id: ui-sidebar, name: "UI - sidebar",
+  parent: ui, path: …}`, and the area when missing) in the same commit;
 - new task: `E new-task --phase NN --title "<title>" --component <id> --summary "<one sentence>" --reporter
   <the user's login>`, then fill `## What`, `## Why`, `## Done when` (one observable check per line, `- [ ]`) and
   `## Notes` (the files you'll start from) from the analysis;
@@ -68,7 +73,7 @@ title: "Retry a failed sync"
 summary: A sync that failed on a Jira error is retried once with backoff before it is reported.
 status: in-progress
 priority: medium
-component: backend
+component: backend-integrations
 assignee: <login>
 reporter: <login>
 created: 2026-11-29

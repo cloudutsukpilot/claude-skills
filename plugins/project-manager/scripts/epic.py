@@ -20,6 +20,8 @@ Commands (all take --repo DIR, default the current directory):
   migrate-feature SRC --to epic/NN-slug [--reporter L] [--no-git]
                                        git mv a docs/features file into a phase folder and convert its front matter
   prs [--since YYYY-MM-DD] [--json]    merged PRs (gh), each with the task numbers it names
+  areas [--match TEXT] [--type T]      the standard areas (templates/areas.yaml): which the repo has, or the
+                                       sub-areas and components a request's words point to
 
 Needs Python 3.10+ and PyYAML. `gh` only for `next` (open PRs) and `prs`.
 """
@@ -818,6 +820,77 @@ def merged_prs(repo: Path, since: str | None) -> list[dict]:
     return prs
 
 
+AREAS_FILE = Path(__file__).resolve().parents[1] / "templates" / "areas.yaml"
+
+
+def load_areas() -> dict:
+    return yaml.safe_load(AREAS_FILE.read_text())
+
+
+def repo_components(repo: Path) -> list[dict]:
+    try:
+        data = yaml.safe_load((repo / "docs" / "project.yaml").read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return []
+    return [c for c in data.get("components") or [] if isinstance(c, dict) and c.get("id")]
+
+
+def match_areas(text: str, repo: Path, limit: int = 5) -> list[tuple[int, str, str, bool]]:
+    """(score, component id, name, in the repo) for the sub-areas and repo components the words point to."""
+    words = text.lower()
+    have = {c["id"]: c for c in repo_components(repo)}
+    scored = []
+    for area in load_areas()["areas"]:
+        for sub in area["sub"]:
+            score = sum(len(sig.split()) * 2 for sig in sub.get("signals", []) if re.search(rf"\b{re.escape(sig)}", words))
+            if score:
+                scored.append((score, sub["id"], sub["name"], sub["id"] in have))
+    for cid, c in have.items():
+        name = str(c.get("name", "")).lower()
+        path = str(c.get("path", "")).lower()
+        score = 3 * bool(path and path in words) + sum(
+            1 for w in re.findall(r"[a-z]{4,}", name) if re.search(rf"\b{w}", words))
+        if score and cid not in {x[1] for x in scored}:
+            scored.append((score, cid, c.get("name", cid), True))
+    return sorted(scored, key=lambda x: (-x[0], not x[3], x[1]))[:limit]
+
+
+def cmd_areas(repo: Path, match: str | None, rtype: str | None) -> int:
+    cat = load_areas()
+    if match:
+        hits = match_areas(match, repo)
+        if not hits:
+            print("no area matched: pick one from `areas`, or the closest repo component")
+        for score, cid, name, have in hits:
+            print(f"{score:>3}  {cid:<24} {name}{'' if have else '  (not in docs/project.yaml yet)'}")
+        return 0
+    have = {c["id"]: c for c in repo_components(repo)}
+    if not rtype:
+        try:
+            rtype = (yaml.safe_load((repo / "docs" / "project.yaml").read_text()) or {}).get("type")
+        except (OSError, yaml.YAMLError):
+            rtype = None
+    t = cat["types"].get(rtype or "", {})
+    wanted = set(t.get("areas", [])) | set(t.get("optional", []))
+    print(f"repo type: {rtype or 'unknown'}; standard areas: {', '.join(t.get('areas', [])) or 'all'}"
+          + (f"; optional: {', '.join(t['optional'])}" if t.get("optional") else ""))
+    for area in cat["areas"]:
+        if wanted and area["id"] not in wanted:
+            continue
+        mark = "x" if area["id"] in have else " "
+        print(f"[{mark}] {area['id']:<16} {area['name']}")
+        for sub in area["sub"]:
+            mark = "x" if sub["id"] in have else " "
+            print(f"    [{mark}] {sub['id']:<22} {sub['name'].split(' - ', 1)[-1]}: {sub['hint']}")
+    others = [c for c in have.values() if c["id"] not in {a["id"] for a in cat["areas"]}
+              and c["id"] not in {s["id"] for a in cat["areas"] for s in a["sub"]}]
+    if others:
+        print("repo components outside the catalogue (give each an area as parent):")
+        for c in others:
+            print(f"    {c['id']:<22} parent={c.get('parent', '-')}")
+    return 0
+
+
 # CLI ----------------------------------------------------------------------------------
 def cmd_status(repo: Path, as_json: bool) -> int:
     doc = load(repo)
@@ -923,6 +996,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("prs")
     s.add_argument("--since")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("areas")
+    s.add_argument("--match")
+    s.add_argument("--type")
     a = ap.parse_args(argv)
     repo = Path(a.repo).resolve()
 
@@ -984,6 +1060,8 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("--to is a phase folder, epic/NN-slug or epic/backlog")
         print(migrate_feature(repo, src, to, a.reporter, not a.no_git).relative_to(repo))
         return 0
+    if a.cmd == "areas":
+        return cmd_areas(repo, a.match, a.type)
     if a.cmd == "prs":
         prs = merged_prs(repo, a.since)
         if a.json:

@@ -31,9 +31,19 @@ Stop and tell the user when:
 - Keep `name`, `type`, `summary`, `components`, `relations`, `jira`, `agent` as they are.
 - Set `schema: portfolio/v2`. Remove `plan:`, `plans:` and `phases:` (`phases:` entries become `agent:` in the
   matching PHASE.md).
-- New repo: pick the type (`app`, `iac-shared-module`, `iac-consumer`, `gitops`, `blog`) from the layout, start from
-  `<PLUGIN>/templates/types/<type>.yaml`, drop components that don't exist and add ones that do (3 to 10 is typical;
-  `id` kebab-case and stable, `path` the main folder; `parent:` for a sub-component, at most three levels). Relations
+- **Components follow the standard areas** (`reference/areas.md`, `<PLUGIN>/templates/areas.yaml`; `E areas` lists
+  them for the repo's type and marks what the repo already has). Level 1 is the area (`ui`, `backend`, `data`,
+  `cicd`, `infra`, `ai`, `security`, `observability`, `quality`, `docs`), level 2 the standard sub-area
+  (`ui-sidebar`, `backend-api`, `data-schema`, `cicd-secrets` …) or one of the repo's own domain components, level
+  3 a domain component under a sub-area. Only areas and sub-areas the repo has code or a task for; `path` the main
+  folder or file of each.
+- New repo: pick the type (`app`, `iac-shared-module`, `iac-consumer`, `gitops`, `blog`) from the layout, take its
+  areas from `areas.yaml` `types:`, and add the sub-areas and domain components the code shows
+  (`<PLUGIN>/templates/types/<type>.yaml` has portfolio-map's older flat defaults as hints). `id` kebab-case and stable.
+- Onboarded repo: **keep every existing component id** (tasks name them). Add the areas as new top-level components
+  and give each existing component the area it belongs to as `parent` (areas.md's *Checked against* table shows how
+  the onboarded repos' components map). Where a task really lands in a sub-area (portfolio-map's UI tasks: sidebar,
+  tabs, main view), add the sub-area and move the task's `component:` to it in the same PR. Relations
   only when the repo shows them (a Terraform `source` to a module repo, an Argo CD app for another repo, a workflow
   `uses:` of a reusable-workflows repo, docs that describe another repo); else `relations: []`.
 - Never add a `jira:` block: that is portfolio-map's *Connect to Jira*.
@@ -47,7 +57,7 @@ A repo has **one** list of phases. Build it from everything the repo has:
 | A Progress or Phases table row in `docs/plan.md` | one phase |
 | A Progress row in a `docs/plans/<name>.md` sub-plan | one phase, or several rows into one phase when they are one step |
 | A whole small sub-plan (one or two rows) | one phase |
-| A feature with `phase: <plan>/<n>` | a task in that phase's folder |
+| A feature with `phase: <plan>/<n>` | a task in that phase's folder, its `component:` the most specific area or sub-area that fits |
 | A feature with no `phase:` | a task in the phase whose topic it delivers; `backlog/` when none fits and it isn't done |
 | A done feature with no phase that fits | a task in a phase named after what it built (for example `00-foundations`) |
 | `**Status:**` lines, `- [x]` / `- [ ]` checklists, TODO lists in plans | Done when checks of the phase or task they describe |
@@ -63,6 +73,9 @@ Numbering:
   links and `phase:` values with it during the transition.
 - Task numbers never change: `016-plan-as-data.md` stays `016`. New tasks continue after the highest number (`E next`).
 - Fine-grained items group into tasks a person would recognise; aim for 5 to 30 tasks in a new repo.
+- A phase is a feature or big task a person would name ("Jira sync", "Board view"); its tasks are one per area it
+  touches (areas.md, *How a feature splits*). Don't make phases per area ("all UI work"): the areas are on the
+  tasks.
 
 **Show the map before moving anything**, as a table (phase folder, title, old ids, tasks), and say which features
 go to `backlog/`. Move on without waiting unless a grouping is a real choice (two sub-plans that might be one phase,

@@ -1,0 +1,148 @@
+# The standard areas: where a piece of work lands in a repo. reference/areas.md explains how to use them.
+#
+# Each area is a top-level component in docs/project.yaml, and each sub-area is a component whose parent is the area.
+# A repo uses only the areas and sub-areas it really has, keeps its own domain components under the area they belong to
+# (parent: backend …), and may add sub-areas. A task's component: is the most specific one that fits.
+#
+# Keys: id (stable, kebab-case; the component id), name, hint (what belongs there), signals (words in a request or a
+# path that point here, used by place to classify a request).
+
+schema: project-areas/v1
+
+areas:
+  - id: ui
+    name: UI
+    hint: everything the user sees and touches in a browser or an app
+    sub:
+      - {id: ui-shell, name: "UI - shell and navigation", hint: "app layout, header, top bar, routing, menus, breadcrumbs, the back button", signals: [layout, header, navbar, navigation, route, menu, breadcrumb, shell]}
+      - {id: ui-sidebar, name: "UI - sidebar", hint: "the side navigation, filters and lists that sit in the sidebar, collapsing it", signals: [sidebar, side nav, drawer nav, collapsible, filter list]}
+      - {id: ui-main, name: "UI - main view (center console)", hint: "the main content area: the page body, canvas, board, map or editor in the middle", signals: [main view, center, canvas, board, map, editor, page body, console]}
+      - {id: ui-tabs, name: "UI - tabs", hint: "tabbed views and their content: a new tab, tab order, what a tab shows", signals: [tab, tabs, tabbed]}
+      - {id: ui-panels, name: "UI - panels and dialogs", hint: "side panels, detail panes, drawers, modals, popovers, toasts", signals: [panel, side panel, detail, drawer, modal, dialog, popover, toast]}
+      - {id: ui-forms, name: "UI - forms and wizards", hint: "inputs, forms, wizards, validation messages, uploads", signals: [form, wizard, input, field, upload, submit, validation message]}
+      - {id: ui-data-views, name: "UI - lists, tables and charts", hint: "tables, lists, cards, tiles, charts, graphs, metrics, empty and loading states", signals: [table, list, card, tile, chart, graph, metric, kpi, pagination, sort]}
+      - {id: ui-settings, name: "UI - settings and admin", hint: "settings pages, accounts, preferences, admin screens", signals: [settings, preferences, admin, account page]}
+      - {id: ui-mobile, name: "UI - phone and PWA", hint: "responsive layout, safe areas, installable app, offline, touch", signals: [phone, mobile, responsive, pwa, offline, touch, safe area, installable]}
+      - {id: ui-design-system, name: "UI - design system and accessibility", hint: "theme, colours, typography, shared components, dark mode, keyboard and screen-reader access", signals: [theme, dark mode, colour, color, font, design system, component library, accessibility, a11y, keyboard]}
+      - {id: ui-state, name: "UI - client state and API calls", hint: "stores, caching, live updates in the browser, the API client, error display", signals: [state, store, cache, fetch, api client, sse client, websocket client, refresh]}
+
+  - id: backend
+    name: Backend
+    hint: server code that answers requests and does the work
+    sub:
+      - {id: backend-api, name: "Backend - APIs", hint: "routes, endpoints, request and response contracts, OpenAPI, versioning, errors", signals: [api, endpoint, route, rest, graphql, openapi, response, status code]}
+      - {id: backend-processing, name: "Backend - request processing", hint: "domain logic behind the routes: validation, rules, parsing, orchestration of a request", signals: [logic, rule, validate, parse, process, compute, business rule]}
+      - {id: backend-jobs, name: "Backend - jobs and workers", hint: "background jobs, schedulers, queues, durable workflows, retries", signals: [job, worker, schedule, cron, queue, workflow, temporal, retry, background]}
+      - {id: backend-integrations, name: "Backend - integrations", hint: "calls to other systems and theirs to us: GitHub, Jira, Slack, email, webhooks, third-party APIs", signals: [integration, webhook, github, jira, slack, email, third-party, sync, connector]}
+      - {id: backend-auth, name: "Backend - authentication and authorization", hint: "sign-in, sessions, tokens, roles, permissions, who may do what", signals: [auth, sign-in, login, session, token, oidc, keycloak, role, permission, rbac]}
+      - {id: backend-realtime, name: "Backend - live updates", hint: "server-sent events, websockets, streaming responses, notifications", signals: [sse, websocket, stream, push, live update, notification]}
+      - {id: backend-config, name: "Backend - configuration", hint: "settings, feature flags, environment variables the service reads", signals: [config, setting, feature flag, env var, environment variable]}
+
+  - id: ai
+    name: AI and agents
+    hint: models, prompts and agents (only in repos that use them)
+    sub:
+      - {id: ai-agents, name: "AI - agents and stages", hint: "agent workflows, stages, planning and tool-calling loops", signals: [agent, stage, workflow, llm, reasoning]}
+      - {id: ai-prompts, name: "AI - prompts and context", hint: "prompts, context building, retrieval, RAG", signals: [prompt, context, retrieval, rag, embedding]}
+      - {id: ai-tools, name: "AI - tools and MCP", hint: "the tools an agent may call, MCP servers, their allow lists", signals: [tool, mcp, function call, allow list]}
+      - {id: ai-guardrails, name: "AI - guardrails and safety", hint: "input and output checks, budgets, policies, human approval", signals: [guardrail, guard, safety, budget, approval, policy check, truthfulness]}
+      - {id: ai-evals, name: "AI - evaluations", hint: "eval sets, judges, scores, regression gates on model behaviour", signals: [eval, evaluation, judge, score, benchmark, golden set]}
+      - {id: ai-models, name: "AI - models and gateway", hint: "model choice, the gateway (LiteLLM), routing, model servers", signals: [model, litellm, gateway, vllm, claude, gpt, routing]}
+
+  - id: data
+    name: Data and storage
+    hint: what is stored, how, and for how long
+    sub:
+      - {id: data-schema, name: "Database - schema", hint: "tables, models, columns, constraints, row-level security", signals: [schema, table, column, model, constraint, rls, entity]}
+      - {id: data-migrations, name: "Database - migrations", hint: "schema changes and data moves between versions", signals: [migration, migrate, alembic, backfill]}
+      - {id: data-indexing, name: "Database - indexing and queries", hint: "indexes, query plans, slow queries, search indexes", signals: [index, query, slow query, explain, search index, performance of queries]}
+      - {id: data-storage, name: "Data - files, cache and object storage", hint: "file and object storage, caches, vector stores, volumes", signals: [file, blob, object storage, s3, cache, redis, vector, qdrant, volume]}
+      - {id: data-lifecycle, name: "Data - retention, backup and restore", hint: "retention, deletion, backups, restores, exports and imports", signals: [retention, backup, restore, export, import, delete data, archive]}
+
+  - id: cicd
+    name: CI/CD
+    hint: how a change is checked, built, released and deployed
+    sub:
+      - {id: cicd-workflows, name: "CI/CD - workflows", hint: "pipeline definitions, triggers, runners, reusable workflows", signals: [workflow, github actions, pipeline, runner, trigger, ci]}
+      - {id: cicd-checks, name: "CI/CD - checks and gates", hint: "lint, tests in CI, scans, required checks, policy gates", signals: [lint, check, gate, scan, required check, test in ci]}
+      - {id: cicd-build, name: "CI/CD - build and artifacts", hint: "images, packages, signing, SBOMs, registries", signals: [build, image, docker, artifact, package, wheel, sign, cosign, sbom, registry]}
+      - {id: cicd-secrets, name: "CI/CD - secrets and identities", hint: "secrets and tokens CI uses, OIDC, GitHub Apps, their rotation", signals: [secret, token, oidc, github app, credential, rotate]}
+      - {id: cicd-release, name: "CI/CD - versioning and release", hint: "versions, tags, changelogs, release notes", signals: [version, release, tag, changelog, semver]}
+      - {id: cicd-deploy, name: "CI/CD - deploy and promotion", hint: "promotion between environments, gitops digest commits, rollbacks", signals: [deploy, promote, rollout, rollback, argo, digest]}
+
+  - id: infra
+    name: Infrastructure
+    hint: where it runs
+    sub:
+      - {id: infra-runtime, name: "Infra - runtime and clusters", hint: "clusters, nodes, containers, Helm charts, resources and limits", signals: [cluster, kubernetes, k8s, helm, pod, node, container, k3d, resources]}
+      - {id: infra-network, name: "Infra - network, DNS and TLS", hint: "ingress, DNS, certificates, tunnels, firewalls", signals: [ingress, dns, tls, certificate, tunnel, network, firewall, domain]}
+      - {id: infra-iac, name: "Infra - infrastructure as code", hint: "Terraform/Terragrunt stacks and modules, cloud resources", signals: [terraform, terragrunt, stack, module, iac, azure, aws, gcp, cloudflare]}
+      - {id: infra-secrets, name: "Infra - runtime secrets", hint: "secrets the running service reads: OpenBao, External Secrets, key rotation", signals: [openbao, vault, external secret, runtime secret]}
+      - {id: infra-environments, name: "Infra - environments and config", hint: "dev, staging, production, per-environment values", signals: [environment, staging, production, values, overlay]}
+
+  - id: security
+    name: Security
+    hint: protection that isn't one feature's sign-in
+    sub:
+      - {id: security-policies, name: "Security - policies", hint: "admission policies, OPA/Conftest/Kyverno rules, hardening", signals: [policy, kyverno, opa, conftest, hardening, admission]}
+      - {id: security-supply-chain, name: "Security - supply chain and vulnerabilities", hint: "dependency updates, vulnerability scans, SBOM inventory, secret scanning", signals: [vulnerability, cve, dependency, renovate, gitleaks, supply chain, sbom]}
+      - {id: security-threats, name: "Security - threat model and input safety", hint: "threat models, untrusted input, injection guards, audit", signals: [threat, injection, untrusted, audit, xss, csrf]}
+
+  - id: observability
+    name: Observability
+    hint: knowing it works in production
+    sub:
+      - {id: obs-logs, name: "Observability - logs", hint: "structured logs, log shipping, retention", signals: [log, logging, loki]}
+      - {id: obs-metrics, name: "Observability - metrics and dashboards", hint: "metrics, dashboards, usage counters", signals: [metric, dashboard, grafana, prometheus, mimir, counter]}
+      - {id: obs-traces, name: "Observability - traces", hint: "distributed tracing, spans, LLM traces", signals: [trace, tracing, span, otel, tempo, phoenix]}
+      - {id: obs-alerts, name: "Observability - alerts and SLOs", hint: "alert rules, SLOs, health checks, heartbeats, on-call routes", signals: [alert, slo, health check, heartbeat, uptime, on-call]}
+
+  - id: quality
+    name: Quality
+    hint: tests and checks that are work of their own (tests that come with a task stay in that task)
+    sub:
+      - {id: quality-unit, name: "Quality - unit and integration tests", hint: "test suites, fixtures, fakes, coverage", signals: [unit test, integration test, fixture, fake, mock, coverage, pytest, vitest]}
+      - {id: quality-e2e, name: "Quality - end-to-end tests", hint: "browser tests, Playwright, smoke tests", signals: [e2e, end-to-end, playwright, smoke test, browser test]}
+      - {id: quality-performance, name: "Quality - performance and load", hint: "load tests, baselines, profiling", signals: [load test, performance, latency, locust, k6, profiling, baseline]}
+
+  - id: docs
+    name: Docs
+    hint: what people read to use, run and change the repo
+    sub:
+      - {id: docs-guides, name: "Docs - README and guides", hint: "README, user guides, setup and how-to", signals: [readme, guide, how-to, setup doc]}
+      - {id: docs-decisions, name: "Docs - architecture and decisions", hint: "ADRs, architecture docs, diagrams", signals: [adr, decision, architecture doc, diagram]}
+      - {id: docs-runbooks, name: "Docs - runbooks", hint: "operations, troubleshooting, restore and incident runbooks", signals: [runbook, troubleshoot, operations doc, incident]}
+      - {id: docs-api, name: "Docs - API reference", hint: "API and format references, schemas for others", signals: [api doc, reference, format doc]}
+
+# Which areas each repo type starts with (and the domain components it usually has, as examples). Setup keeps only
+# what the repo really has.
+types:
+  app:
+    areas: [ui, backend, data, cicd, infra, observability, quality, docs]
+    optional: [ai, security]
+    domain_examples: "job sources, pipeline stages, a framework library, a CLI: each under backend (or ai for agent code)"
+  gitops:
+    areas: [infra, cicd, security, observability, docs]
+    domain_examples: "one component per cluster (cluster-platform …) and the bootstrap under infra; dashboards and alerts under observability"
+  iac-consumer:
+    areas: [infra, cicd, security, docs]
+    domain_examples: "one component per stack or environment group under infra (infra-iac's children)"
+  iac-shared-module:
+    areas: [infra, cicd, security, quality, docs]
+    domain_examples: "one component per provider's modules and the engine/CLI under infra or backend"
+  blog:
+    areas: [ui, cicd, docs]
+    domain_examples: "content (posts, series) under docs; layout, theme and includes under ui"
+
+# A feature (a phase, a big task) usually splits into one task per area it touches, in this order. Only the steps
+# that apply; tests ride with each task.
+feature_template:
+  - {area: data, task: "Schema and migration for <feature>", when: "it stores something new"}
+  - {area: backend, task: "API for <feature>", when: "the UI or another service calls it"}
+  - {area: backend, task: "Processing and jobs for <feature>", when: "it has logic beyond the route, or runs in the background"}
+  - {area: ai, task: "Agent, prompt and eval for <feature>", when: "a model does part of it"}
+  - {area: ui, task: "<feature> in the <sidebar | main view | tab | panel | form>", when: "people see it"}
+  - {area: cicd, task: "CI, build or secrets for <feature>", when: "it needs a new check, image, secret or workflow"}
+  - {area: infra, task: "Deploy <feature>: runtime, network, secrets", when: "it runs somewhere new or needs new config"}
+  - {area: observability, task: "Logs, metrics and alerts for <feature>", when: "it runs unattended"}
+  - {area: docs, task: "Docs for <feature>", when: "a person has to learn or operate it"}
