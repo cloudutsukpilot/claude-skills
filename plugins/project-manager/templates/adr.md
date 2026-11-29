@@ -29,4 +29,4 @@ What was decided, stated so someone can act on it.
 
 ## Related
 
-- The phase it belongs to, as a link: `[NN. <phase title>](../../epic/NN-slug/PHASE.md)`
+- The phase it belongs to: a link to its PHASE.md in epic/
