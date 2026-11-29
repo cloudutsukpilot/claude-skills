@@ -22,6 +22,22 @@ Versions are per plugin and tagged `<plugin>-v<version>`.
   login is `FACTORY_COMMENT_LOGIN`, else gh's, else EPIC.md's `owner`. `adopt` finds a task file as it finds a
   feature file. Checked against portfolio-map's `epic check` on its `epic-demo` fixture.
 
+## project-manager 0.3.2 — 2026-11-29
+
+- Decisions are ADRs in `docs/adr/` in every repo, in homelab-gitops's MADR format (front matter `id`, `title`,
+  `status`, `date`, `deciders`, `related_repos`; `# NNNN. Title`; Context, Decision, Considered options,
+  Consequences; a `README.md` index), and `epic/` only links them from a node's `## Decisions` section.
+  Platform-wide decisions stay in homelab-gitops. `reference/adr.md`, `templates/adr.md`, `templates/adr-README.md`,
+  and a `## Decisions` section in the EPIC.md and PHASE.md templates.
+- `epic.py adr list|check|index|new|migrate|fix`. `check` applies homelab-gitops `check_adrs.py`'s rules (it agrees
+  on homelab-gitops's 126 ADRs); `new --node` writes the next ADR and links it from the phase; `migrate` moves
+  `docs/decisions/` to `docs/adr/` with `git mv` (numbers kept, status lines turned into front matter, sections
+  renamed, reordered and stubbed, the index written, links across the repo fixed); `fix` does the same in place for
+  `docs/adr/` files that fail.
+- `gaps` flags a phase or the Epic that keeps a *Decided* section of its own, or a `## Decisions` line that isn't an
+  ADR link. setup turns old plans' *Decided* sections into ADRs; place writes an ADR with work that makes a
+  decision.
+
 ## project-manager 0.3.1 — 2026-11-29
 
 Fixes from the first real setup (portfolio-map #87):

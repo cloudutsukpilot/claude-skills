@@ -27,6 +27,10 @@ Commands (all take --repo DIR, default the current directory):
                                        it, the files it names, and the status that evidence points to
   history FILE [--now TEXT] [--write --login L] [--no-remote]
                                        draft (or append) the task's 'planned, built, now' migration comment
+  adr list|check|index|new|migrate|fix the repo's decisions in docs/adr/ (homelab-gitops's MADR format):
+                                       new --title T [--status S] [--node epic/…/PHASE.md] writes the next ADR and
+                                       links it from the node's ## Decisions; migrate moves docs/decisions/ there; fix brings
+                                       failing docs/adr files into the format
   areas [--match TEXT] [--type T]      the standard areas (templates/areas.yaml): which the repo has, or the
                                        sub-areas and components a request's words point to
 
@@ -1245,6 +1249,8 @@ def format_gaps(repo: Path, n: dict, comps: set[str] | None) -> list[str]:
             gaps.append("no left: one line of what is left")
     if PLACEHOLDER_RE.search(n.get("body") or ""):
         gaps.append("TODO placeholders from the template are still in the body")
+    if kind in ("phase", "epic"):
+        gaps += decided_gaps(n)
     return gaps
 
 
@@ -1360,6 +1366,446 @@ def cmd_areas(repo: Path, match: str | None, rtype: str | None) -> int:
         for c in others:
             print(f"    {c['id']:<22} parent={c.get('parent', '-')}")
     return 0
+
+
+# ADRs ---------------------------------------------------------------------------------
+ADR_NAME_RE = re.compile(r"^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$")
+ADR_STATUS_RE = re.compile(r"^(proposed|accepted|deprecated|superseded by \d{4})$")
+ADR_SECTIONS = ["Context", "Decision", "Considered options", "Consequences"]
+ADR_TEMPLATES = Path(__file__).resolve().parents[1] / "templates"
+ADR_TABLE_HEAD = "| ADR | Title | Status | Date |\n|---|---|---|---|"
+DECIDED_RE = re.compile(r"^(decided|decisions?|design decisions|decided here|key decisions)\b", re.I)
+SECTION_ALIASES = {
+    "options considered": "Considered options",
+    "alternatives": "Considered options",
+    "alternatives considered": "Considered options",
+    "options": "Considered options",
+    "decision outcome": "Decision",
+    "the decision": "Decision",
+    "background": "Context",
+    "context and problem statement": "Context",
+    "problem": "Context",
+    "consequences and trade-offs": "Consequences",
+    "trade-offs": "Consequences",
+}
+
+
+def adr_dir(repo: Path) -> Path:
+    return repo / "docs" / "adr"
+
+
+def adr_files(repo: Path) -> list[Path]:
+    d = adr_dir(repo)
+    return sorted(f for f in d.glob("*.md") if ADR_NAME_RE.match(f.name)) if d.is_dir() else []
+
+
+def adr_meta(path: Path) -> dict:
+    meta = split(path.read_text())[0]
+    return {
+        "file": path.name,
+        "id": ADR_NAME_RE.match(path.name).group(1),
+        "title": str(meta.get("title") or ""),
+        "status": str(meta.get("status") or ""),
+        "date": str(meta.get("date") or ""),
+    }
+
+
+def adr_errors(repo: Path) -> list[str]:
+    """homelab-gitops scripts/check_adrs.py's rules, for any repo's docs/adr."""
+    files = adr_files(repo)
+    ids = {ADR_NAME_RE.match(f.name).group(1) for f in files}
+    errors, seen = [], {}
+    if (repo / "docs" / "decisions").is_dir():
+        errors.append("docs/decisions/ still exists: `epic.py adr migrate` moves it to docs/adr/")
+    for f in files:
+        fid = ADR_NAME_RE.match(f.name).group(1)
+        if fid in seen:
+            errors.append(f"{f.name}: duplicate id {fid} (also {seen[fid]})")
+        seen[fid] = f.name
+        text = f.read_text()
+        m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+        if not m:
+            errors.append(f"{f.name}: no front matter")
+            continue
+        try:
+            fm = yaml.safe_load(m.group(1)) or {}
+        except yaml.YAMLError as exc:
+            errors.append(f"{f.name}: front matter is not valid YAML ({exc})")
+            continue
+        errs = []
+        if str(fm.get("id")) != fid:
+            errs.append(f"id {fm.get('id')!r} does not match the file name")
+        if not isinstance(fm.get("title"), str) or not fm["title"].strip():
+            errs.append("title missing")
+        st = str(fm.get("status", ""))
+        if not ADR_STATUS_RE.match(st):
+            errs.append(f"status {fm.get('status')!r} is not proposed|accepted|deprecated|superseded by NNNN")
+        elif st.startswith("superseded by") and st[-4:] not in ids:
+            errs.append(f"{st!r} points to an ADR that doesn't exist")
+        if not isinstance(fm.get("date"), dt.date):
+            errs.append("date must be YYYY-MM-DD")
+        for key in ("deciders", "related_repos"):
+            if not isinstance(fm.get(key), list) or not fm[key]:
+                errs.append(f"{key} must be a non-empty list")
+        body = text[m.end() :]
+        if not re.search(rf"^# {fid}\. ", body, re.M):
+            errs.append(f"first heading must be '# {fid}. <title>'")
+        found = re.findall(r"^## (.+?)\s*$", body, re.M)
+        if [x for x in found if x in ADR_SECTIONS] != ADR_SECTIONS:
+            errs.append(f"sections must include {ADR_SECTIONS} in that order (found {found})")
+        for target in re.findall(r"\]\((\d{4}-[^)#]+\.md)", body):
+            if not (adr_dir(repo) / target).exists():
+                errs.append(f"broken link to {target}")
+        errors += [f"{f.name}: {e}" for e in errs]
+    if files:
+        idx = adr_dir(repo) / "README.md"
+        index = idx.read_text() if idx.exists() else ""
+        for f in files:
+            n = index.count(f"]({f.name})")
+            if n != 1:
+                errors.append(f"README.md: {f.name} listed {n} times (expected 1; run `adr index`)")
+    return errors
+
+
+def adr_index(repo: Path) -> Path:
+    """Write docs/adr/README.md's table from the ADR files (and template.md when missing), keeping the intro."""
+    d = adr_dir(repo)
+    d.mkdir(parents=True, exist_ok=True)
+    if not (d / "template.md").exists():
+        (d / "template.md").write_text((ADR_TEMPLATES / "adr.md").read_text())
+    idx = d / "README.md"
+    text = idx.read_text() if idx.exists() else (ADR_TEMPLATES / "adr-README.md").read_text()
+    rows = []
+    for f in adr_files(repo):
+        a = adr_meta(f)
+        rows.append(f"| [{a['id']}]({a['file']}) | {cell(a['title'])} | {a['status']} | {a['date']} |")
+    lines = text.rstrip("\n").split("\n")
+    start = next((i for i, x in enumerate(lines) if re.match(r"^\|\s*ADR\s*\|", x)), None)
+    if start is None:
+        new = text.rstrip("\n") + "\n\n" + ADR_TABLE_HEAD + ("\n" + "\n".join(rows) if rows else "") + "\n"
+    else:
+        end = start
+        while end < len(lines) and lines[end].startswith("|"):
+            end += 1
+        new = "\n".join(lines[:start] + ADR_TABLE_HEAD.split("\n") + rows + lines[end:]).rstrip("\n") + "\n"
+    idx.write_text(new)
+    return idx
+
+
+def add_decision_link(repo: Path, node_file: Path, adr: Path, title: str) -> None:
+    """Add `- [ADR NNNN: title](rel)` under the node's ## Decisions section (made before ## Comments when missing)."""
+    rel = os.path.relpath(adr, node_file.parent)
+    aid = ADR_NAME_RE.match(adr.name).group(1)
+    line = f"- [ADR {aid}: {title}]({rel})"
+    text = node_file.read_text()
+    if f"]({rel})" in text:
+        return
+    m = re.search(r"^## Decisions\s*\n", text, re.M)
+    if m:
+        nxt = re.search(r"^## ", text[m.end() :], re.M)
+        at = m.end() + (nxt.start() if nxt else len(text) - m.end())
+        body = text[m.end() : at].rstrip("\n")
+        new = text[: m.end()] + (body + "\n" if body else "") + line + "\n\n" + text[at:].lstrip("\n")
+    else:
+        c = re.search(r"^## Comments\s*$", text, re.M)
+        block = f"## Decisions\n{line}\n\n"
+        new = (text[: c.start()] + block + text[c.start() :]) if c else text.rstrip("\n") + "\n\n" + block
+    node_file.write_text(fm_set(new.rstrip("\n") + "\n", {"updated": today()}))
+
+
+def adr_new(
+    repo: Path,
+    title: str,
+    status: str,
+    deciders: list[str],
+    related: list[str],
+    slug: str | None,
+    node: str | None,
+    date: str | None = None,
+) -> Path:
+    if not ADR_STATUS_RE.match(status):
+        raise SystemExit("status is proposed, accepted, deprecated or superseded by NNNN")
+    d = adr_dir(repo)
+    d.mkdir(parents=True, exist_ok=True)
+    nums = [int(ADR_NAME_RE.match(f.name).group(1)) for f in adr_files(repo)]
+    aid = f"{(max(nums) + 1) if nums else 1:04d}"
+    path = d / f"{aid}-{slug or slugify(title, 7)}.md"
+    meta = {
+        "id": aid,
+        "title": title,
+        "status": status,
+        "date": date or today(),
+        "deciders": deciders,
+        "related_repos": related or [repo_name(repo)],
+    }
+    related_lines = ""
+    if node:
+        nf = repo / node
+        if not nf.is_file():
+            raise SystemExit(f"{node} does not exist")
+        nmeta = split(nf.read_text())[0]
+        related_lines = f"\n## Related\n\n- [{nmeta.get('title', node)}]({os.path.relpath(nf, d)})\n"
+    body = (
+        f"\n# {aid}. {title}\n\n## Context\n\nTODO: what forces are at play and what needs a decision.\n\n"
+        "## Decision\n\nTODO: what was decided, stated so someone can act on it.\n\n## Considered options\n\n"
+        "1. TODO\n\n## Consequences\n\n- TODO\n" + related_lines
+    )
+    path.write_text(front(meta).replace(f"id: {aid}\n", f'id: "{aid}"\n') + body)
+    if node:
+        add_decision_link(repo, repo / node, path, title)
+    adr_index(repo)
+    return path
+
+
+def _adr_status(raw: str) -> tuple[str, str | None]:
+    """'Superseded by [0007](…)', 'Accepted (2026-11-26)', 'Rejected' → (status, date or None)."""
+    low = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", raw).strip().lower()
+    date = (re.search(r"\d{4}-\d{2}-\d{2}", low) or [None])[0]
+    sup = re.search(r"superseded(?: by)?\D*(\d{4})", low)
+    if sup:
+        return f"superseded by {sup.group(1)}", date
+    for word, st in (
+        ("accepted", "accepted"),
+        ("adopted", "accepted"),
+        ("decided", "accepted"),
+        ("done", "accepted"),
+        ("proposed", "proposed"),
+        ("draft", "proposed"),
+        ("open", "proposed"),
+        ("deprecated", "deprecated"),
+        ("rejected", "deprecated"),
+        ("withdrawn", "deprecated"),
+    ):
+        if word in low:
+            return st, date
+    return "proposed", date
+
+
+def convert_adr(text: str, fid: str, owner: str, repo: str, git_date: str | None) -> tuple[str, list[str]]:
+    """A docs/decisions file (status lines in the text) → the docs/adr format. Returns the text and notes."""
+    notes = []
+    meta, body, _ = split(text) if text.startswith("---\n") else ({}, text, None)
+    lines = body.strip("\n").split("\n")
+    hi = next((i for i, x in enumerate(lines) if x.startswith("# ")), None)
+    title = str(meta.get("title") or "")
+    if hi is not None:
+        h = re.sub(r"^#\s+(?:ADR[- ]?)?0*\d+\s*[.:)\-–—]?\s*", "", lines[hi]).strip()
+        title = title or h
+        lines = lines[hi + 1 :]
+    title = title or f"Decision {fid}"
+    status, date, kept = str(meta.get("status") or ""), meta.get("date"), []
+    i = 0
+    while i < len(lines) and (not lines[i].strip() or re.match(r"^\s*[-*]?\s*\*\*[^*]+:\*\*", lines[i])):
+        mm = re.match(r"^\s*[-*]?\s*\*\*([^*]+):\*\*\s*(.*)$", lines[i])
+        if mm:
+            key, val = mm.group(1).strip().lower(), mm.group(2).strip()
+            if key == "status":
+                status, d2 = _adr_status(val)
+                date = date or d2
+            elif key in ("date", "decided"):
+                date = date or (re.search(r"\d{4}-\d{2}-\d{2}", val) or [None])[0]
+            elif key in ("deciders", "decided by", "owner"):
+                meta.setdefault("deciders", [x.strip(" @") for x in re.split(r"[,;]| and ", val) if x.strip()])
+            else:
+                kept.append(f"{mm.group(1).strip()}: {val}")
+        i += 1
+    rest = lines[i:]
+    if status and not ADR_STATUS_RE.match(status):
+        status = _adr_status(status)[0]
+    if not status:
+        status = "accepted"
+        notes.append("no status line: set to accepted")
+    date = str(date or git_date or today())
+    out = "\n".join(rest)
+    for old, new in SECTION_ALIASES.items():
+        out = re.sub(rf"^## {re.escape(old)}\s*$", f"## {new}", out, flags=re.M | re.I)
+    found = re.findall(r"^## (.+?)\s*$", out, re.M)
+    for name in ("Context", "Decision"):
+        if name not in found:
+            notes.append(f"no ## {name}: write it by hand")
+    stub = "Not recorded when this decision was written; see Context and Decision."
+    if "Considered options" not in found:
+        m = re.search(r"^## Consequences\s*$", out, re.M)
+        if m:
+            out = out[: m.start()] + f"## Considered options\n\n{stub}\n\n" + out[m.start() :]
+        else:
+            m = re.search(r"^## Decision\s*$", out, re.M)
+            nxt = re.search(r"^## ", out[m.end() :], re.M) if m else None
+            at = (m.end() + nxt.start()) if nxt else len(out)
+            out = out[:at].rstrip("\n") + f"\n\n## Considered options\n\n{stub}\n\n" + out[at:].lstrip("\n")
+        notes.append("## Considered options added as a stub")
+    if "Consequences" not in re.findall(r"^## (.+?)\s*$", out, re.M):
+        m = re.search(r"^## Considered options\s*$", out, re.M)
+        nxt = re.search(r"^## ", out[m.end() :], re.M)
+        at = (m.end() + nxt.start()) if nxt else len(out)
+        out = out[:at].rstrip("\n") + f"\n\n## Consequences\n\n{stub}\n\n" + out[at:].lstrip("\n")
+        notes.append("## Consequences added as a stub")
+    order = [x for x in re.findall(r"^## (.+?)\s*$", out, re.M) if x in ADR_SECTIONS]
+    if order != ADR_SECTIONS and sorted(order) == sorted(ADR_SECTIONS):
+        out = reorder_sections(out)
+        notes.append("sections reordered to Context, Decision, Considered options, Consequences")
+    elif order != ADR_SECTIONS:
+        notes.append(f"sections out of order ({order}): reorder by hand")
+    out = re.sub(r"\]\(\.\./decisions/", "](../adr/", out)
+    fm = {
+        "id": fid,
+        "title": title.replace('"', "'"),
+        "status": status,
+        "date": date,
+        "deciders": meta.get("deciders") or [owner],
+        "related_repos": meta.get("related_repos") or [repo],
+    }
+    head = front(fm).replace(f"id: {fid}\n", f'id: "{fid}"\n').replace(f'id: "{fid}"\n', f'id: "{fid}"\n')
+    lead = ("\n".join(kept) + "\n\n") if kept else ""
+    return head + f"\n# {fid}. {title}\n\n" + lead + out.strip("\n") + "\n", notes
+
+
+def reorder_sections(body: str) -> str:
+    """Put the four standard sections in order where they first appear; other sections keep their place after."""
+    parts = re.split(r"(?=^## )", body, flags=re.M)
+    head, secs = (parts[0], parts[1:]) if parts and not parts[0].startswith("## ") else ("", parts)
+    std = {}
+    for x in secs:
+        name = x.split("\n", 1)[0][3:].strip()
+        if name in ADR_SECTIONS and name not in std:
+            std[name] = x
+    out, placed = [], False
+    for x in secs:
+        name = x.split("\n", 1)[0][3:].strip()
+        if name in std and std[name] is x:
+            if not placed:
+                out += [std[n].rstrip("\n") + "\n\n" for n in ADR_SECTIONS]
+                placed = True
+            continue
+        out.append(x)
+    return head + "".join(out)
+
+
+def adr_fix(repo: Path, owner: str | None) -> dict:
+    """Bring docs/adr files that fail the check into the format (front matter, heading, sections), in place."""
+    owner = owner or owner_login(repo) or "unknown"
+    errs = adr_errors(repo)
+    bad = sorted({e.split(":", 1)[0] for e in errs if ADR_NAME_RE.match(e.split(":", 1)[0])})
+    report: dict = {"fixed": [], "notes": {}}
+    for name in bad:
+        f = adr_dir(repo) / name
+        text, notes = convert_adr(
+            f.read_text(), name[:4], owner, repo_name(repo), file_dates(repo, str(f.relative_to(repo)))[0]
+        )
+        if text != f.read_text():
+            f.write_text(text)
+            report["fixed"].append(name)
+            if notes:
+                report["notes"][name] = notes
+    adr_index(repo)
+    return report
+
+
+TEXT_SUFFIXES = {".md", ".yaml", ".yml", ".json", ".py", ".ts", ".tsx", ".js", ".toml", ".txt", ".html", ".j2", ".sh"}
+
+
+def adr_migrate(repo: Path, owner: str | None, use_git: bool = True) -> dict:
+    """docs/decisions/ → docs/adr/: git mv each record, convert it, write the index, fix links in the repo."""
+    src = repo / "docs" / "decisions"
+    if not src.is_dir():
+        raise SystemExit("no docs/decisions/: nothing to migrate")
+    dest = adr_dir(repo)
+    dest.mkdir(parents=True, exist_ok=True)
+    owner = owner or owner_login(repo)
+    if not owner:
+        raise SystemExit("no owner: pass --login (epic/EPIC.md's owner is the default)")
+    report: dict = {"moved": [], "notes": {}, "links_fixed": [], "left": []}
+    name = repo_name(repo)
+    for f in sorted(src.rglob("*")):
+        if f.is_dir():
+            continue
+        relsrc = f.relative_to(repo)
+        m = re.match(r"^(\d{3,4})[-_ ](.+)\.md$", f.name, re.I)
+        if f.suffix == ".md" and m:
+            fid = f"{int(m.group(1)):04d}"
+            target = dest / f"{fid}-{slugify(m.group(2).replace('_', '-'), 12)}.md"
+        elif f.name.lower() == "readme.md":
+            target = dest / "README.md"
+        elif f.name.lower() in ("template.md", "_template.md", "0000-template.md"):
+            target = dest / "template.md"
+        else:
+            target = dest / f.relative_to(src)
+        if target.exists():
+            raise SystemExit(f"{target.relative_to(repo)} already exists: resolve the clash by hand")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if use_git:
+            git(repo, "mv", str(relsrc), str(target.relative_to(repo)))
+        else:
+            f.rename(target)
+        report["moved"].append([str(relsrc), str(target.relative_to(repo))])
+        if ADR_NAME_RE.match(target.name):
+            gd = file_dates(repo, str(relsrc))[0] if use_git else None
+            text, notes = convert_adr(target.read_text(), target.name[:4], owner, name, gd)
+            target.write_text(text)
+            if notes:
+                report["notes"][target.name] = notes
+    if src.exists() and not any(src.rglob("*")):
+        for d in sorted(src.rglob("*"), reverse=True):
+            d.rmdir()
+        src.rmdir()
+    if (dest / "template.md").exists():
+        tm = dest / "template.md"
+        if not tm.read_text().startswith("---\n"):
+            tm.write_text((ADR_TEMPLATES / "adr.md").read_text())
+    idx = dest / "README.md"
+    if idx.exists():  # an old index: keep its intro, drop its old table, add the standard one
+        txt = re.sub(r"(?ms)^\|.*?(?=^[^|]|\Z)", "", idx.read_text(), count=1)
+        idx.write_text(txt.rstrip("\n") + "\n")
+    adr_index(repo)
+    # links to the old folder, anywhere in the repo
+    old_pat = re.compile(
+        r"docs/decisions/|(?<=\()\.\./decisions/|(?<=\()decisions/(?=\d{4})|(?<=\()\.\./\.\./docs/decisions/"
+    )
+    tracked = (
+        git(repo, "ls-files").splitlines()
+        if use_git
+        else [str(x.relative_to(repo)) for x in repo.rglob("*") if x.is_file()]
+    )
+    for rel in tracked:
+        pth = repo / rel
+        if pth.suffix not in TEXT_SUFFIXES or not pth.is_file():
+            continue
+        try:
+            txt = pth.read_text()
+        except (UnicodeDecodeError, OSError):
+            continue
+        if not old_pat.search(txt):
+            continue
+        new = re.sub(r"docs/decisions/", "docs/adr/", txt)
+        new = re.sub(r"(?<=\()\.\./decisions/", "../adr/", new)
+        new = re.sub(r"(?<=\()decisions/(?=\d{4})", "adr/", new)
+        # old file names that changed (NNN-, underscores): point at the new name
+        for old, newp in report["moved"]:
+            o, n = Path(old).name, Path(newp).name
+            if o != n:
+                new = new.replace(f"adr/{o}", f"adr/{n}")
+        if new != txt:
+            pth.write_text(new)
+            report["links_fixed"].append(rel)
+    return report
+
+
+def decided_gaps(n: dict) -> list[str]:
+    """A phase or the Epic that keeps decisions in a section of its own instead of linking ADRs."""
+    out = []
+    for name, body in n["secs"].items():
+        if DECIDED_RE.match(name) and name.lower() != "decisions":
+            if "docs/adr/" not in body and not re.search(r"\]\([^)]*adr/\d{4}", body):
+                out.append(
+                    f"## {name} holds decisions: record them as ADRs (`epic.py adr new --node {n['file']}`) "
+                    "and link them from ## Decisions"
+                )
+        if name.lower() == "decisions" and body.strip():
+            for line in body.strip().splitlines():
+                if line.strip() and not re.search(r"\]\([^)]*adr/\d{4}[^)]*\)", line) and not line.startswith(" "):
+                    out.append("## Decisions has a line that is not an ADR link: record it as an ADR")
+                    break
+    return out
 
 
 # CLI ----------------------------------------------------------------------------------
@@ -1491,6 +1937,18 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("prs")
     s.add_argument("--since")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("adr")
+    s.add_argument("action", choices=("list", "check", "index", "new", "migrate", "fix"))
+    s.add_argument("--title")
+    s.add_argument("--status", default="proposed")
+    s.add_argument("--decider", action="append", help="a GitHub login (repeat); default EPIC.md's owner")
+    s.add_argument("--related", help="comma-separated repo names; default this repo")
+    s.add_argument("--slug")
+    s.add_argument("--date", help="YYYY-MM-DD; default today")
+    s.add_argument("--node", help="the epic/ file (PHASE.md, EPIC.md or a task) whose ## Decisions links it")
+    s.add_argument("--login", help="adr migrate: the decider for records that name none")
+    s.add_argument("--no-git", action="store_true")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("areas")
     s.add_argument("--match")
     s.add_argument("--type")
@@ -1561,6 +2019,42 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "areas":
         return cmd_areas(repo, a.match, a.type)
+    if a.cmd == "adr":
+        if a.action == "list":
+            for f in adr_files(repo):
+                x = adr_meta(f)
+                print(f"{x['id']}  {x['status']:<16} {x['date']}  {x['title']}")
+            return 0
+        if a.action == "check":
+            errs = adr_errors(repo)
+            for e in errs:
+                print(f"error: {e}")
+            print(f"adr check: {len(adr_files(repo))} ADR(s), {len(errs)} error(s)")
+            return 1 if errs else 0
+        if a.action == "index":
+            print(adr_index(repo).relative_to(repo))
+            return 0
+        if a.action == "new":
+            if not a.title:
+                raise SystemExit("adr new needs --title")
+            deciders = a.decider or [reporter_for(repo, None)]
+            related = [x.strip() for x in (a.related or "").split(",") if x.strip()]
+            print(adr_new(repo, a.title, a.status, deciders, related, a.slug, a.node, a.date).relative_to(repo))
+            return 0
+        if a.action == "fix":
+            rep = adr_fix(repo, a.login)
+            print(f"fixed {len(rep['fixed'])} ADR(s)")
+            for f, notes in rep["notes"].items():
+                print(f"  {f}: {'; '.join(notes)}")
+            return 0
+        rep = adr_migrate(repo, a.login, not a.no_git)
+        if a.json:
+            print(json.dumps(rep, indent=2))
+        else:
+            print(f"moved {len(rep['moved'])} file(s) to docs/adr/; links fixed in {len(rep['links_fixed'])} file(s)")
+            for f, notes in rep["notes"].items():
+                print(f"  {f}: {'; '.join(notes)}")
+        return 0
     if a.cmd == "gaps":
         doc = load(repo)
         comps = components(repo)

@@ -19,5 +19,8 @@ updated: <YYYY-MM-DD>
 ## Done when
 - [ ] <one observable exit check per line>
 
+## Decisions
+- <[ADR NNNN: the decision](../../docs/adr/NNNN-slug.md), one link per line; drop the section when there are none>
+
 ## Notes
 <Pointers: files, links, constraints, other repos.>

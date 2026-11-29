@@ -479,6 +479,84 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(ev["suggested_status"], "blocked")
         self.assertFalse(ev["differs"])
 
+    def test_adr_new_index_check_and_gaps(self):
+        run(*self.r, "render")
+        f = "epic/00-foundations/PHASE.md"
+        code, out = run(
+            *self.r,
+            "adr",
+            "new",
+            "--title",
+            "Jobs are pulled, not pushed",
+            "--status",
+            "accepted",
+            "--node",
+            f,
+            "--date",
+            "2026-11-02",
+        )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.strip(), "docs/adr/0001-jobs-are-pulled-not-pushed.md")
+        adr = (self.repo / out.strip()).read_text()
+        self.assertIn('id: "0001"', adr)
+        self.assertIn("# 0001. Jobs are pulled, not pushed", adr)
+        self.assertIn("](../../epic/00-foundations/PHASE.md)", adr)
+        phase = (self.repo / f).read_text()
+        self.assertIn(
+            "## Decisions\n- [ADR 0001: Jobs are pulled, not pushed](../../docs/adr/0001-jobs-are-pulled-not-pushed.md)",
+            phase,
+        )
+        self.assertIn(
+            "| [0001](0001-jobs-are-pulled-not-pushed.md) | Jobs are pulled, not pushed | accepted | 2026-11-02 |",
+            (self.repo / "docs" / "adr" / "README.md").read_text(),
+        )
+        self.assertTrue((self.repo / "docs" / "adr" / "template.md").is_file())
+        code, out = run(*self.r, "adr", "check")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(run(*self.r, "check")[0], 0)
+        run(*self.r, "adr", "new", "--title", "Second", "--node", f)
+        (self.repo / "docs" / "adr" / "README.md").write_text("# x\n")
+        self.assertIn("listed 0 times", run(*self.r, "adr", "check")[1])
+        p = self.repo / f
+        p.write_text(
+            p.read_text().replace("## Done when", "## Decided\n| Choice | Why |\n|---|---|\n| a | b |\n\n## Done when")
+        )
+        self.assertIn("## Decided holds decisions", run(*self.r, "gaps")[1])
+
+    def test_adr_migrate_from_docs_decisions(self):
+        self.git("init", "-q")
+        d = self.repo / "docs" / "decisions"
+        d.mkdir()
+        (d / "0001-autonomy.md").write_text(
+            "# 0001. Autonomy: tiered\n\n- **Status:** Superseded by [0002](0002-levels.md)\n- **Date:** 2026-10-08\n"
+            "- **Plan:** [p](../plans/x.md)\n\n## Context\nWhy.\n\n## Decision\nTiered.\n\n## Consequences\nSome.\n\n"
+            "## Options considered\nA, B.\n"
+        )
+        (d / "0002-levels.md").write_text(
+            "# 0002 Levels\n\n**Status:** Accepted (2026-10-12)\n\n## Context\nc\n\n## Decision\nd\n"
+        )
+        (self.repo / "README.md").write_text("See [0001](docs/decisions/0001-autonomy.md).\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")
+        rep = epic.adr_migrate(self.repo, "octo")
+        self.assertFalse(d.exists())
+        a1 = (self.repo / "docs" / "adr" / "0001-autonomy.md").read_text()
+        self.assertIn("status: superseded by 0002", a1)
+        self.assertIn("date: 2026-10-08", a1)
+        self.assertIn("deciders: [octo]", a1)
+        self.assertIn("Plan: [p](../plans/x.md)", a1)
+        self.assertLess(a1.index("## Considered options"), a1.index("## Consequences"))
+        a2 = (self.repo / "docs" / "adr" / "0002-levels.md").read_text()
+        self.assertIn("# 0002. Levels", a2)
+        self.assertIn("status: accepted", a2)
+        self.assertIn("date: 2026-10-12", a2)
+        self.assertIn("## Considered options", a2)
+        self.assertIn("## Consequences", a2)
+        self.assertIn("docs/adr/0001-autonomy.md", (self.repo / "README.md").read_text())
+        self.assertIn("README.md", rep["links_fixed"])
+        code, out = run(*self.r, "adr", "check")
+        self.assertEqual(code, 0, out)
+
 
 if __name__ == "__main__":
     unittest.main()

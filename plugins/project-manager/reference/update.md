@@ -63,6 +63,9 @@ For each open phase:
 For the Epic: `status` from the phases (`in-progress` once any is started, `done` only when all are), `status_note`
 one line on where the work stands, `## Waiting on the owner` current (remove what was done, add what is new).
 
+Never edit an accepted ADR in `docs/adr/`: a decision the work proved wrong gets an owner step (*write an ADR
+that supersedes NNNN*) in the phase's comment.
+
 Never: set `ready: true` (only the owner queues factory work), move a task to another phase, renumber, delete a
 file or a comment, or change a `rejected` status. Propose those to the user instead.
 

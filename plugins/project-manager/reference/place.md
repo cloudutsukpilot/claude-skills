@@ -56,6 +56,10 @@ On the branch for the work (create it first; never on the default branch):
 
 The user's GitHub login: `gh api user --jq .login`, or EPIC.md's `owner` when they are the owner.
 
+A request that makes or changes a decision (a new dependency, a data model, an interface other repos use, a rule the
+repo will follow) also gets an ADR in the same PR: `E adr new --title "<the decision>" --node <its PHASE.md>`
+(`reference/adr.md`); a changed decision supersedes the old ADR.
+
 ## 4. While and after the work
 
 - Tick each Done when check as it becomes true, in the same branch.
