@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready), or task files in epic/ (status todo with ready true, portfolio/v2), go through intake (which picks a complexity tier: quick skips the spec writer, complex adds a spec critic) → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
+description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready), or task files in epic/ (status todo with ready true, portfolio/v2), go through intake (which picks a complexity tier: quick skips the spec writer, complex adds a spec critic) → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run (also `run <feature> --approved-by <login>`, a task marked ready on portfolio-map's board), status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
 ---
 
 # Factory
@@ -137,10 +137,13 @@ user's GitHub login, `created` and `updated` today, a `component` from `docs/pro
 `- [ ]` checks. If the phase's PHASE.md says `done`, its Progress row in EPIC.md changes: run
 `portfolio-map epic render <clone>` (or the project-manager plugin's `epic.py render`) when one is installed.
 
-### /factory check <feature>
+### /factory check <feature> [--approved-by <login>]
 
 Is a feature ready to run with nobody to ask? Run it before a feature is queued: before its PR is
 opened or merged (a file path on the branch), or for a feature on the base branch (its number).
+With `--approved-by <login>` (the owner marked the task ready on portfolio-map's board), pass the flag on to
+`factory.py check <feature> --approved-by <login>`: a task then needs only `status: todo` (no `ready: true`) and a
+feature `draft` or `ready`.
 
 1. `factory.py check <feature>`. It checks the fixed rules (frontmatter, `status: ready` — for a task in `epic/`,
    `status: todo` with `ready: true`, a priority name, no retired `phase:`/`subtasks:`/`plan:`, every `## Done when`
@@ -172,7 +175,13 @@ opened or merged (a file path on the branch), or for a feature on the base branc
    Bash in the background (timeout 600000; run it again while the job is still moving when it returns) and report
    its last line. It counts against `concurrency` like any other job. Never run a copilot job's steps as subagents,
    and never drive a claude job with `drive`.
-2. With `<feature>` given, work only on that one (`factory.py create <feature>` if it has no job). When the user
+2. With `<feature>` given, work only on that one (`factory.py create <feature>` if it has no job).
+   **`--approved-by <login>`** (`/factory run 055 --approved-by SakharamS`, how portfolio-map's board starts a task
+   it marked ready, locally or on a runner) is the owner's approval from the board: create the job with
+   `factory.py create <feature> --approved-by <login>` (add `--approved-at <time>` only when the user gives one), so
+   a task with `status: todo` and no `ready: true` (or a feature in `draft`) runs. Pass the login through exactly;
+   never add the flag yourself, and never use it for any other feature in the run. If `create` refuses (done,
+   rejected, in progress, blocked, not on the base, a job already there), report its line and stop. When the user
    names the feature's Jira issue (`/factory run 014 --issue PMAP-12`), create it with
    `factory.py create <feature> --issue-key PMAP-12`; in CI the key arrives as `FACTORY_ISSUE_KEY` and `create`
    picks it up by itself. Either way the job's branch, commits and PR title carry the key (README, "Jira issue keys").

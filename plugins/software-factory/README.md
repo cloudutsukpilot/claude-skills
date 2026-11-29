@@ -74,6 +74,8 @@ the sha256 against the release's `checksums.txt`), or set `"gate": {"secret_scan
 /factory new <description>      write docs/features/NNN-slug.md (status: ready), or an epic/ task file, and open a PR
 /factory check <feature>        is it ready to run with nobody to ask? fixed rules, then intake's questions now
 /factory run [<feature>]        work every ready feature (or one), `concurrency` at a time; resumes jobs
+/factory run <feature> --approved-by <login>
+                                one task the owner marked ready on portfolio-map's board (no `ready: true`)
 /factory status                 every job: stage, round, reviews, PR
 /factory answer <job> <text>    answer intake's questions on a needs-info job
 /factory feedback <job> <text>  another build round on a job waiting for you
@@ -86,6 +88,19 @@ the sha256 against the release's `checksums.txt`), or set `"gate": {"secret_scan
 
 Only features with `status: ready` **on the base branch** run, so queuing a feature is a reviewed
 change too. The file format is in [reference/feature-format.md](reference/feature-format.md).
+
+### Marked ready on the board
+
+portfolio-map's board keeps a task's readiness itself (homelab-gitops ADR 0132): dragging a card from *To do* to
+*Ready* is the owner's approval, with no PR, and the board starts the factory for that one task with
+`/factory run <feature> --approved-by <login>` (on a runner, homelab-gitops `portfolio-tasks.yaml` task `build`).
+`factory.py create <feature> --approved-by <login> [--approved-at <ISO-8601 UTC>]` then takes a task with
+`status: todo` and no `ready: true`, or a docs/features/ file in `draft` or `ready`; it still refuses one that is
+done, rejected, in progress, blocked, not on the base branch or already has a job. `job.json` keeps
+`approval: {"by", "at", "source": "board"}` (`{"source": "file"}` for a file's own `ready`), and the PR body and the
+task's `factory` comment say *Marked ready on the board by @login at time*. `factory.py check <feature>
+--approved-by <login>` is the readiness check for such a task. `factory.py queue` doesn't change: a plain
+`/factory run` never builds a task the board marked ready.
 
 ### Tasks in epic/
 

@@ -2,6 +2,23 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.16.0 — 2026-11-30
+
+The owner's approval from portfolio-map's board (homelab-gitops ADR 0132): a task dragged to *Ready* there is built
+without a `ready: true` PR.
+
+- `factory.py create <feature> --approved-by <login> [--approved-at <ISO-8601 UTC>]` takes a task on the base branch
+  with `status: todo` and no `ready: true`, and a docs/features/ file in `draft` or `ready`. It still refuses done,
+  rejected, in-progress and blocked, a file that isn't on the base, and one with a job. The login must match
+  `^[A-Za-z0-9-]{1,39}$`; the time is UTC and defaults to now. The flags combine with `--issue-key`/`--issue-url`.
+- `job.json` keeps `approval: {"by", "at", "source": "board"}`, or `{"source": "file"}` when the file's own `ready`
+  started the job (a job from before 0.16.0 has none, and reads as before).
+- The PR body and the task's `factory` comment carry `Marked ready on the board by @<login> at <YYYY-MM-DD HH:MM> UTC.`
+- `factory.py check <feature> --approved-by <login>` runs the readiness check on such a task (and prints an
+  `approval:` line).
+- `/factory run <feature> --approved-by <login>` and `/factory check … --approved-by <login>` pass the flag through.
+  `factory.py queue` is unchanged: a plain run never builds a task without `ready: true`.
+
 ## project-manager 0.3.3 — 2026-11-30
 
 Phases are shown as 1, 2, 3 …; folder names stay as they are:
