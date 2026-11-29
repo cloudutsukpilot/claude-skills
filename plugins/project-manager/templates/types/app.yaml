@@ -1,0 +1,9 @@
+# An application or service repo (job-hunter-agent, taskboard, kavya-learning-app …)
+components:
+  - {id: api, name: API / backend, hint: "server code, routes, domain logic"}
+  - {id: ui, name: Web UI, hint: "frontend app, templates, static assets"}
+  - {id: worker, name: Workers & jobs, hint: "background jobs, schedulers, agents"}
+  - {id: data, name: Data & storage, hint: "models, migrations, schemas"}
+  - {id: infra, name: Build & deploy, hint: "Dockerfile, Helm/Kustomize, CI workflows"}
+  - {id: docs, name: Docs & ADRs, hint: "architecture, ADRs, runbooks"}
+features: "one per delivered or planned capability a user would notice; infra work under infra"

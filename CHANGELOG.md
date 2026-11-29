@@ -2,6 +2,19 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## project-manager 0.1.0 — 2026-11-29
+
+- New plugin. The `project-manager` skill keeps a repo's plan in `epic/` (portfolio-map's `portfolio-epic/v1`:
+  `EPIC.md`, a `PHASE.md` per `NN-slug/` phase folder, an `NNN-slug.md` file per task, mirrored to Jira as Epic,
+  Story and Sub-task), with three modes: `setup` (a new repo, or an onboarded repo's `docs/plan.md`, `docs/plans/*`,
+  `docs/features/*` and `docs/worklog/*` moved into `epic/` with `git mv` and removed), `update` (statuses, PRs,
+  checklists and what is left from merged and open PRs) and `place` (a feature request filed in its phase and task in
+  the work's branch before the work starts), plus `check` and `status`.
+- `scripts/epic.py`: `status`, `check` (the same results as portfolio-map's `epic check` on its fixture), `render`
+  (EPIC.md's Progress table, identical to portfolio-map's), `next`, `new-phase`, `new-task`, `set`, `comment`,
+  `inventory`, `migrate-feature` (front matter converted, sub-tasks and Done when bullets as checkboxes, the work log
+  as comments) and `prs`. Tests in `tests/test_epic.py`.
+
 ## software-factory 0.14.0 — 2026-11-29
 
 - Secret scan with gitleaks (config `gate.secret_scan`, default `true`; `gate.gitleaks_bin`, default `gitleaks`).

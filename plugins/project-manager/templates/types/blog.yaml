@@ -1,0 +1,5 @@
+# A blog, docs site or learning repo (sakharams.github.io, training, labs …)
+components:
+  hint: "one component per series, category or section (from _posts subfolders, categories, nav); plus 'site' for layout/theme/build"
+relations: "documents: repos that posts describe, only when a post links them"
+features: "one per post or lesson: published → done, drafts and ideas → draft. Put the post path in Notes"
