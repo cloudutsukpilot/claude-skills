@@ -87,7 +87,7 @@ the sha256 against the release's `checksums.txt`), or set `"gate": {"secret_scan
 ```
 
 Only features with `status: ready` **on the base branch** run, so queuing a feature is a reviewed
-change too. The file format is in [reference/feature-format.md](reference/feature-format.md).
+change too (the one exception: a task the owner marks ready on portfolio-map's board, below). The file format is in [reference/feature-format.md](reference/feature-format.md).
 
 ### Marked ready on the board
 

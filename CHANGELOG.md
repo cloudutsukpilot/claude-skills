@@ -9,10 +9,13 @@ without a `ready: true` PR.
 
 - `factory.py create <feature> --approved-by <login> [--approved-at <ISO-8601 UTC>]` takes a task on the base branch
   with `status: todo` and no `ready: true`, and a docs/features/ file in `draft` or `ready`. It still refuses done,
-  rejected, in-progress and blocked, a file that isn't on the base, and one with a job. The login must match
-  `^[A-Za-z0-9-]{1,39}$`; the time is UTC and defaults to now. The flags combine with `--issue-key`/`--issue-url`.
+  rejected, in-progress and blocked, a file that isn't on the base, and one with a job. The login must be a GitHub
+  login (letters, digits, single inner hyphens, at most 39); the time is UTC, not in the future, and defaults to now.
+  A flag given twice is refused. The flags combine with `--issue-key`/`--issue-url`.
 - `job.json` keeps `approval: {"by", "at", "source": "board"}`, or `{"source": "file"}` when the file's own `ready`
   started the job (a job from before 0.16.0 has none, and reads as before).
+- `factory-status/v1` gets an optional `approval: {"by", "at"}`, and `adopt` restores it (else from the PR body's
+  line), so a job updated on another checkout still names its approval when it closes the task.
 - The PR body and the task's `factory` comment carry `Marked ready on the board by @<login> at <YYYY-MM-DD HH:MM> UTC.`
 - `factory.py check <feature> --approved-by <login>` runs the readiness check on such a task (and prints an
   `approval:` line).

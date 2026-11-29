@@ -453,7 +453,8 @@ def trace_url(env):
 def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
     """The factory-status/v1 JSON for a job. Optional, additive fields (0.10.0): `issue_key` when the job works a
     tracker issue, and `subtasks_done` / `subtasks_total` (1-based indices into the feature's sub-tasks that the
-    newest qa.md ticks) once QA has reported them; `tier` (0.12.0) once intake has decided it."""
+    newest qa.md ticks) once QA has reported them; `tier` (0.12.0) once intake has decided it; `approval`
+    (0.16.0, `{"by", "at"}`) when the owner marked it ready on portfolio-map's board."""
     stage = data["stage"]
     # While building, the round shown is the one being built; the gate counts it when it runs.
     rnd = data.get("round", 0) + (1 if stage == "build" else 0)
@@ -470,6 +471,8 @@ def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
         payload["issue_key"] = data["issue_key"]
     if data.get("tier"):
         payload["tier"] = data["tier"]
+    if approval_line(data.get("approval")):
+        payload["approval"] = {"by": data["approval"]["by"], "at": data["approval"].get("at")}
     if feature_subs and feature_subs.get("done") is not None:
         payload["subtasks_done"] = feature_subs["done"]
         payload["subtasks_total"] = feature_subs["total"]
@@ -1134,7 +1137,9 @@ def today_utc():
 # `approval: {"by", "at", "source": "board"}` (`{"source": "file"}` for a file's own `ready`), the PR body and the
 # task's `factory` comment say who marked it ready and when. `queue` is unchanged: a plain run builds only files.
 
-APPROVER = re.compile(r"^[A-Za-z0-9-]{1,39}$")
+# A GitHub login: letters, digits and single hyphens between them, at most 39 (a subset of ^[A-Za-z0-9-]{1,39}$).
+APPROVER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+APPROVAL_SKEW = timedelta(minutes=5)  # a board clock this far ahead is still taken
 APPROVABLE_TASK = ("todo",)
 APPROVABLE_FEATURE = ("draft", "ready")
 
@@ -1148,6 +1153,8 @@ def approval_at(value):
         raise Refused(f"--approved-at {value!r} is not an ISO-8601 time (like 2026-11-30T10:15:00Z)") from None
     if "T" not in text.upper() or dt.utcoffset() != timedelta(0):
         raise Refused(f"--approved-at {value!r} is not a UTC date and time (end it with Z)")
+    if dt > datetime.now(timezone.utc) + APPROVAL_SKEW:
+        raise Refused(f"--approved-at {value!r} is in the future")
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -1161,6 +1168,8 @@ def approval_opts(opts, extra=()):
         if flag not in allowed or not rest:
             raise Refused(f"takes <feature> [{' '.join(f'{f} VALUE' for f in allowed)}], not {flag}"
                           + (" without a value" if flag in allowed else ""))
+        if flag in found:
+            raise Refused(f"takes {flag} once")
         found[flag] = rest.pop(0)
     by, at = found.pop("--approved-by", None), found.pop("--approved-at", None)
     if by is None:
@@ -3985,6 +3994,21 @@ def feature_file(job, status, files, base):
                   f"docs/features/{job}.md nor epic/*/{job}.md is on origin/{base}")
 
 
+def adopted_approval(status, body):
+    """A board approval of a job that ran elsewhere: the status comment's `approval`, else the PR body's *Marked ready
+    on the board* line (the PR was opened by a job with one); {"source": "file"} otherwise."""
+    a = (status or {}).get("approval")
+    if isinstance(a, dict) and APPROVER.match(str(a.get("by") or "")):
+        try:
+            return {"by": a["by"], "at": approval_at(a.get("at")), "source": "board"}
+        except Refused:
+            pass
+    m = re.search(r"^Marked ready on the board by @(\S+) at (\d{4}-\d\d-\d\d) (\d\d:\d\d) UTC\.$", body or "", re.M)
+    if m and APPROVER.match(m.group(1)):
+        return {"by": m.group(1), "at": f"{m.group(2)}T{m.group(3)}:00Z", "source": "board"}
+    return {"source": "file"}
+
+
 def adopt(job, pr=None):
     """Rebuild a minimal job in .factory/jobs/<job>/ from its open factory PR, for a checkout that never ran it (a
     runner, another machine): the branch, the base, the feature file, the issue key and the waiting stage from the
@@ -4064,6 +4088,7 @@ def adopt(job, pr=None):
         "references": [], "images": [], "port": 5100 + 10 * (int(num) % 100), "stage": stage, "round": rnd,
         "round_start": max(0, max_rounds - cfg["max_rounds"]), "risk": None, "surfaces": [], "models": cfg["models"],
         "reviewers": {}, "reviews": {}, "pr": pr, "pr_url": view.get("url"), "created": at,
+        "approval": adopted_approval(status, view.get("body")),
         "adopted": {"at": at, "pr": pr, "from_status": bool(status), "why": why,
                     "subtasks": (status or {}).get("subtasks"),
                     "subtasks_done": (status or {}).get("subtasks_done"),

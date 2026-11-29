@@ -110,7 +110,7 @@ now, while you can answer them in the file.
 
 | Status | Who sets it | Meaning |
 |---|---|---|
-| `draft` | you | Being written. The factory ignores it. |
+| `draft` | you | Being written. The factory ignores it, unless the owner marks it ready on portfolio-map's board (below). |
 | `ready` | you | Queued. `/factory run` picks it up. **Only `ready` on the base branch runs**: setting it is your approval to spend a job on it. A `draft` the owner marks ready on portfolio-map's board runs too, with the approval passed as `--approved-by` (below). |
 | `done` | the factory's PR | The builder sets it, and adds a `## Factory` section (job id, date, what was built and what was left out), in the feature's own pull request. Merging the PR closes the feature. |
 | `rejected` | you | Won't do. Add one line under `## Notes` saying why. |
@@ -124,9 +124,10 @@ the file isn't changed and no PR is opened. The board passes the approval to the
 `/factory run <feature> --approved-by <login>`), and `check` takes the same flag. With it a task file needs only
 `status: todo` and a feature file `status: draft` or `ready`; `done`, `rejected`, `in-progress` and `blocked` are
 still refused, and so is a file that isn't on the base branch or already has a job. The login is a GitHub login
-(`^[A-Za-z0-9-]{1,39}$`) and the time, UTC, defaults to now. `job.json` keeps `approval: {"by": "<login>",
+(letters, digits and single inner hyphens, at most 39) and the time, UTC and not in the future, defaults to now. `job.json` keeps `approval: {"by": "<login>",
 "at": "<YYYY-MM-DDTHH:MM:SSZ>", "source": "board"}` (`{"source": "file"}` when the file's own `ready` started it;
-a job from before 0.16.0 has none), and the PR body and a task's `factory` comment carry the line
+a job from before 0.16.0 has none; the job's `factory-status/v1` comment publishes it as `approval: {"by", "at"}`, so
+a job adopted on another checkout keeps it), and the PR body and a task's `factory` comment carry the line
 `Marked ready on the board by @<login> at <YYYY-MM-DD HH:MM> UTC.` `factory.py queue` never lists such a file: only
 a run named for it with the approval builds it.
 

@@ -14,7 +14,7 @@ from unittest import mock
 import test_epic_layout as base
 
 factory = base.factory
-APPROVE = ("--approved-by", "SakharamS", "--approved-at", "2026-11-30T10:15:00Z")
+APPROVE = ("--approved-by", "SakharamS", "--approved-at", "2026-11-28T10:15:00Z")
 
 
 class BoardRepo(base.EpicRepo):
@@ -47,17 +47,17 @@ class Create(BoardRepo):
         self.assertEqual(code, 0, err)
         self.assertEqual(out.strip(), "004-side-panel")
         job = self.job("004-side-panel")
-        self.assertEqual(job["approval"], {"by": "SakharamS", "at": "2026-11-30T10:15:00Z", "source": "board"})
-        self.assertIn("Marked ready on the board by @SakharamS at 2026-11-30 10:15 UTC.", err)
+        self.assertEqual(job["approval"], {"by": "SakharamS", "at": "2026-11-28T10:15:00Z", "source": "board"})
+        self.assertIn("Marked ready on the board by @SakharamS at 2026-11-28 10:15 UTC.", err)
 
     def test_the_time_defaults_to_now_and_is_normalised(self):
         code, _, err = self.run_cmd("create", "epic/backlog/007-export.md", "--approved-by", "SakharamS")
         self.assertEqual(code, 0, err)
         self.assertRegex(self.job("007-export")["approval"]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         code, _, err = self.run_cmd("create", "21", "--approved-by", "SakharamS",
-                                    "--approved-at", "2026-11-30T10:15+00:00")
+                                    "--approved-at", "2026-11-28T10:15+00:00")
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.job("021-draft")["approval"]["at"], "2026-11-30T10:15:00Z")
+        self.assertEqual(self.job("021-draft")["approval"]["at"], "2026-11-28T10:15:00Z")
 
     def test_with_an_issue_key_too(self):
         code, _, err = self.run_cmd("create", "4", "--issue-key", "DEMO-9", *APPROVE)
@@ -94,11 +94,16 @@ class Create(BoardRepo):
         for argv, why in ((("--approved-by", "not a login"), "is not a GitHub login"),
                           (("--approved-by", "a" * 40), "is not a GitHub login"),
                           (("--approved-by", "me", "--approved-at", "2026-11-30"), "not a UTC date and time"),
-                          (("--approved-by", "me", "--approved-at", "2026-11-30T10:15:00+05:30"),
+                          (("--approved-by", "me", "--approved-at", "2026-11-28T10:15:00+05:30"),
                            "not a UTC date and time"),
                           (("--approved-by", "me", "--approved-at", "yesterday"), "not an ISO-8601 time"),
-                          (("--approved-at", "2026-11-30T10:15:00Z"), "needs --approved-by"),
+                          (("--approved-at", "2026-11-28T10:15:00Z"), "needs --approved-by"),
                           (("--approved-by",), "without a value"),
+                          (("--approved-by", "--"), "is not a GitHub login"),
+                          (("--approved-by", "-me"), "is not a GitHub login"),
+                          (("--approved-by", "a--b"), "is not a GitHub login"),
+                          (("--approved-by", "me", "--approved-by", "you"), "takes --approved-by once"),
+                          (("--approved-by", "me", "--approved-at", "2099-01-01T00:00:00Z"), "is in the future"),
                           (("--ready",), "not --ready")):
             code, _, err = self.run_cmd("create", "4", *argv)
             self.assertEqual(code, 1, argv)
@@ -170,7 +175,7 @@ class Carried(BoardRepo):
 
     def test_pr_body(self):
         body = self.pr_body(self.make_job(*APPROVE))
-        self.assertIn("004-side-panel.md).\n\nMarked ready on the board by @SakharamS at 2026-11-30 10:15 UTC.\n\n"
+        self.assertIn("004-side-panel.md).\n\nMarked ready on the board by @SakharamS at 2026-11-28 10:15 UTC.\n\n"
                       "## Scope\nThe side panel.", body)
 
     def test_pr_body_of_a_file_approval(self):
@@ -185,7 +190,7 @@ class Carried(BoardRepo):
         data = {**self.make_job(*APPROVE), "round": 1, "pr": 7}
         text = factory.factory_comment(data, "recommended", "RECOMMEND\n\n## Summary\n- Panel\n")
         self.assertTrue(text.startswith("Recommended for merge after round 1: PR #7.\n"
-                                        "Marked ready on the board by @SakharamS at 2026-11-30 10:15 UTC.\n"), text)
+                                        "Marked ready on the board by @SakharamS at 2026-11-28 10:15 UTC.\n"), text)
         data["approval"] = {"source": "file"}
         self.assertNotIn("Marked ready", factory.factory_comment(data, "recommended", ""))
 
@@ -199,21 +204,37 @@ class Carried(BoardRepo):
                              "pushed")
         text = (wt / data["feature_path"]).read_text()
         self.assertEqual(factory.frontmatter(text)["status"], "done")
-        self.assertIn("Marked ready on the board by @SakharamS at 2026-11-30 10:15 UTC.", text)
+        self.assertIn("Marked ready on the board by @SakharamS at 2026-11-28 10:15 UTC.", text)
         self.assertEqual(factory.comment_problems(text), [])
+
+
+class Adopted(BoardRepo):
+    def test_published_and_restored(self):
+        self.assertEqual(self.run_cmd("create", "4", *APPROVE)[0], 0)
+        data = self.job("004-side-panel")
+        payload = factory.status_payload({**data, "stage": "review"}, 3, [], "now", None)
+        self.assertEqual(payload["approval"], {"by": "SakharamS", "at": "2026-11-28T10:15:00Z"})
+        self.assertNotIn("approval", factory.status_payload({**data, "approval": {"source": "file"}}, 3, [], "n", None))
+        self.assertEqual(factory.adopted_approval(payload, ""),
+                         {"by": "SakharamS", "at": "2026-11-28T10:15:00Z", "source": "board"})
+        body = "Built by the software factory from x.\n\nMarked ready on the board by @a-b at 2026-11-28 10:15 UTC.\n"
+        self.assertEqual(factory.adopted_approval({}, body),
+                         {"by": "a-b", "at": "2026-11-28T10:15:00Z", "source": "board"})
+        self.assertEqual(factory.adopted_approval({"approval": {"by": "--", "at": "x"}}, "nothing"),
+                         {"source": "file"})
 
 
 class Helpers(unittest.TestCase):
     def test_approval_line(self):
-        self.assertEqual(factory.approval_line({"by": "a-b", "at": "2026-11-30T09:05:59Z", "source": "board"}),
-                         "Marked ready on the board by @a-b at 2026-11-30 09:05 UTC.")
+        self.assertEqual(factory.approval_line({"by": "a-b", "at": "2026-11-28T09:05:59Z", "source": "board"}),
+                         "Marked ready on the board by @a-b at 2026-11-28 09:05 UTC.")
         self.assertEqual(factory.approval_line({"source": "file"}), "")
         self.assertEqual(factory.approval_line(None), "")
 
     def test_approval_at(self):
-        self.assertEqual(factory.approval_at("2026-11-30T10:15:00.123Z"), "2026-11-30T10:15:00Z")
-        self.assertEqual(factory.approval_at("2026-11-30T10:15:00z"), "2026-11-30T10:15:00Z")
-        for bad in ("2026-11-30T10:15:00", "2026-11-30", "", "2026-13-01T00:00:00Z"):
+        self.assertEqual(factory.approval_at("2026-11-28T10:15:00.123Z"), "2026-11-28T10:15:00Z")
+        self.assertEqual(factory.approval_at("2026-11-28T10:15:00z"), "2026-11-28T10:15:00Z")
+        for bad in ("2026-11-28T10:15:00", "2026-11-30", "", "2026-13-01T00:00:00Z"):
             with self.assertRaises(factory.Refused):
                 factory.approval_at(bad)
         self.assertTrue(re.match(factory.APPROVER, "SakharamS"))

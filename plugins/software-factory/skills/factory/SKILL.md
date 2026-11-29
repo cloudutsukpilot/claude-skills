@@ -145,7 +145,7 @@ With `--approved-by <login>` (the owner marked the task ready on portfolio-map's
 `factory.py check <feature> --approved-by <login>`: a task then needs only `status: todo` (no `ready: true`) and a
 feature `draft` or `ready`.
 
-1. `factory.py check <feature>`. It checks the fixed rules (frontmatter, `status: ready` — for a task in `epic/`,
+1. `factory.py check <feature>` (with `--approved-by <login>` when the user gave it). It checks the fixed rules (frontmatter, `status: ready` — for a task in `epic/`,
    `status: todo` with `ready: true`, a priority name, no retired `phase:`/`subtasks:`/`plan:`, every `## Done when`
    line a checkbox, `## Comments` headings in the format — non-empty
    **What**, **Why** and **Done when**, a `component:` that exists in `docs/project.yaml`, the shape of
