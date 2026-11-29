@@ -15,10 +15,12 @@ Usage:
                                         pyproject.toml, the Makefile, Taskfile and go.mod as hints. Writes checks.sh
                                         when it is missing or still the template, else checks.proposed.sh
   factory.py queue                      what /factory run should do: new features and unfinished jobs
-  factory.py create <feature> [--issue-key KEY] [--issue-url URL]
+  factory.py create <feature> [--issue-key KEY] [--issue-url URL] [--approved-by LOGIN [--approved-at TIME]]
                                         new job for a `ready` feature (number, slug or path); prints the job id.
                                         With an issue key (or FACTORY_ISSUE_KEY): branch factory/NNN-KEY-slug,
-                                        commit subjects `KEY: …`, PR title `KEY …`
+                                        commit subjects `KEY: …`, PR title `KEY …`. With --approved-by (the owner
+                                        marked it ready on portfolio-map's board; TIME is ISO-8601 UTC, default now):
+                                        a task with status todo and no ready: true, or a feature in draft or ready
   factory.py advance <job> <stage>      move a job to <stage>, or refuse
   factory.py gate <job>                 run the base branch's .factory/checks.sh in the worktree, then the secret
                                         scan (gitleaks on the commits the branch adds); → qa (or review);
@@ -47,8 +49,10 @@ Usage:
   factory.py sync                       mark jobs whose PR was merged or closed; remove their worktrees
   factory.py status [<job>]             table of jobs, or one job's json
   factory.py prompt <job> <role>        the opening line every agent prompt starts with
-  factory.py check <feature>            is a feature ready to run unattended? fixed rules, then the folder and
-                                        prompt line for intake's preflight (a file path, or a feature on the base)
+  factory.py check <feature> [--approved-by LOGIN]
+                                        is a feature ready to run unattended? fixed rules, then the folder and
+                                        prompt line for intake's preflight (a file path, or a feature on the base);
+                                        --approved-by as for create
   factory.py publish <job>              publish the job's status on its PR again (done on every move anyway)
   factory.py started <job> <step>       record that an agent step started (its timeout runs from here)
   factory.py retry <job> <step>         an agent step failed (stdin: the error): retry after a backoff, or needs-human
@@ -74,6 +78,9 @@ Tasks in epic/ (portfolio-map's portfolio/v2): a task file epic/<NN-slug|backlog
 `ready: true` is queued like a `ready` feature file (docs/features/ is still read). Its phase is its folder, the
 phase's PHASE.md `agent:` sits between the task's and the project's, `## Done when` is its checklist. `finish` closes
 it in the job's branch: status done, the checks QA verified ticked, a `factory` comment, EPIC.md's Progress row.
+A task marked ready on portfolio-map's board has no `ready: true`: the board passes the owner's approval as
+`create`/`check --approved-by <login>`, job.json keeps it as `approval`, and the PR body and the factory comment say
+"Marked ready on the board by @<login> at <time>". `queue` never lists such a task.
 
 <job> is a job id (004-dark-mode) or its number (4). <step> is the agent step of the job's stage: intake,
 spec-writer, spec-critic, builder, qa, resolver, reviewer:<lens>, insights or approver.
@@ -446,7 +453,8 @@ def trace_url(env):
 def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
     """The factory-status/v1 JSON for a job. Optional, additive fields (0.10.0): `issue_key` when the job works a
     tracker issue, and `subtasks_done` / `subtasks_total` (1-based indices into the feature's sub-tasks that the
-    newest qa.md ticks) once QA has reported them; `tier` (0.12.0) once intake has decided it."""
+    newest qa.md ticks) once QA has reported them; `tier` (0.12.0) once intake has decided it; `approval`
+    (0.16.0, `{"by", "at"}`) when the owner marked it ready on portfolio-map's board."""
     stage = data["stage"]
     # While building, the round shown is the one being built; the gate counts it when it runs.
     rnd = data.get("round", 0) + (1 if stage == "build" else 0)
@@ -463,6 +471,8 @@ def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
         payload["issue_key"] = data["issue_key"]
     if data.get("tier"):
         payload["tier"] = data["tier"]
+    if approval_line(data.get("approval")):
+        payload["approval"] = {"by": data["approval"]["by"], "at": data["approval"].get("at")}
     if feature_subs and feature_subs.get("done") is not None:
         payload["subtasks_done"] = feature_subs["done"]
         payload["subtasks_total"] = feature_subs["total"]
@@ -1119,6 +1129,76 @@ def today_utc():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
+# ---------------------------------------------------------------- the owner's approval from the board
+# A task marked ready on portfolio-map's board (homelab-gitops ADR 0132) is not `ready: true` in the file: the board
+# keeps the record and passes the approval to the factory as `--approved-by <login> [--approved-at <ISO-8601 UTC>]`.
+# With it, `create` and `check` take a task with `status: todo` (no `ready: true`) and a docs/features/ file with
+# `status: draft` or `ready`; done, rejected, in-progress and blocked are still refused. job.json keeps
+# `approval: {"by", "at", "source": "board"}` (`{"source": "file"}` for a file's own `ready`), the PR body and the
+# task's `factory` comment say who marked it ready and when. `queue` is unchanged: a plain run builds only files.
+
+# A GitHub login: letters, digits and single hyphens between them, at most 39 (a subset of ^[A-Za-z0-9-]{1,39}$).
+APPROVER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$")
+APPROVAL_SKEW = timedelta(minutes=5)  # a board clock this far ahead is still taken
+APPROVABLE_TASK = ("todo",)
+APPROVABLE_FEATURE = ("draft", "ready")
+
+
+def approval_at(value):
+    """An ISO-8601 time in UTC (`2026-11-30T10:15Z`, `…:00+00:00`), as `YYYY-MM-DDTHH:MM:SSZ`; Refused otherwise."""
+    text = str(value or "").strip()
+    try:
+        dt = datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith(("Z", "z")) else text)
+    except ValueError:
+        raise Refused(f"--approved-at {value!r} is not an ISO-8601 time (like 2026-11-30T10:15:00Z)") from None
+    if "T" not in text.upper() or dt.utcoffset() != timedelta(0):
+        raise Refused(f"--approved-at {value!r} is not a UTC date and time (end it with Z)")
+    if dt > datetime.now(timezone.utc) + APPROVAL_SKEW:
+        raise Refused(f"--approved-at {value!r} is in the future")
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def approval_opts(opts, extra=()):
+    """Split `--approved-by LOGIN [--approved-at TIME]` from opts: (approval or None, {flag: value} for the flags in
+    extra). Refuses a bad login or time, a time without a login, and any other flag."""
+    found, rest = {}, list(opts)
+    allowed = ("--approved-by", "--approved-at", *extra)
+    while rest:
+        flag = rest.pop(0)
+        if flag not in allowed or not rest:
+            raise Refused(f"takes <feature> [{' '.join(f'{f} VALUE' for f in allowed)}], not {flag}"
+                          + (" without a value" if flag in allowed else ""))
+        if flag in found:
+            raise Refused(f"takes {flag} once")
+        found[flag] = rest.pop(0)
+    by, at = found.pop("--approved-by", None), found.pop("--approved-at", None)
+    if by is None:
+        if at is not None:
+            raise Refused("--approved-at needs --approved-by")
+        return None, found
+    if not APPROVER.match(by):
+        raise Refused(f"--approved-by {by!r} is not a GitHub login")
+    return {"by": by, "at": approval_at(at) if at is not None else
+            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "source": "board"}, found
+
+
+def approvable(meta, path):
+    """Can the owner's approval from the board start this file: a task `status: todo` (with or without `ready`), a
+    feature `status: draft` or `ready`."""
+    status = str(meta.get("status", ""))
+    return status in (APPROVABLE_TASK if is_task_path(path) else APPROVABLE_FEATURE)
+
+
+def approval_line(approval):
+    """`Marked ready on the board by @login at 2026-11-30 10:15 UTC.` for a board approval, else ""."""
+    if not approval or approval.get("source") != "board" or not approval.get("by"):
+        return ""
+    at = str(approval.get("at") or "")
+    m = re.match(r"^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)", at)
+    return f"Marked ready on the board by @{approval['by']} at " + (f"{m.group(1)} {m.group(2)} UTC." if m
+                                                                     else f"{at}.")
+
+
 def done_when_checks(text):
     """The top-level `## Done when` bullets of a file as [{"text", "checked"}], and errors for bullets that are no
     checkbox (epic.py checklist)."""
@@ -1399,15 +1479,18 @@ def cmd_queue():
 
 
 def cmd_create(feature, *opts):
-    issue_opts, rest = {}, list(opts)
-    while rest:
-        flag = rest.pop(0)
-        if flag not in ("--issue-key", "--issue-url") or not rest:
-            raise Refused(f"create takes <feature> [--issue-key KEY] [--issue-url URL], not {flag}")
-        issue_opts[flag] = rest.pop(0)
+    try:
+        approval, issue_opts = approval_opts(opts, extra=("--issue-key", "--issue-url"))
+    except Refused as e:
+        raise Refused(f"create {e}") from None
     cfg = load_config()
     f = find_feature(feature, cfg)
-    if f["status"] != "ready":
+    if approval:
+        if not approvable({"status": f["file_status"]}, f["path"]):
+            want = "status: todo" if f.get("layout") == "epic" else "status: draft or ready"
+            raise Refused(f"{f['path']} has status '{f['file_status']}' on origin/{cfg['base_branch']}; marked ready "
+                          f"on the board, only {want} runs")
+    elif f["status"] != "ready":
         if f.get("layout") == "epic":
             raise Refused(f"{f['path']} has status '{f['file_status']}' without ready: true on "
                           f"origin/{cfg['base_branch']}; only status: todo with ready: true runs")
@@ -1450,6 +1533,7 @@ def cmd_create(feature, *opts):
         "agent": agent, "agent_source": agent_source,
         "tier_hint": tier_hint(meta), "tier": None, "tier_source": None, "tier_reason": None,
         "references": list(refs or []), "images": feature_images(f["id"], text, f["path"], tree)[0],
+        "approval": approval or {"source": "file"},
         "port": 5100 + 10 * (num % 100), "stage": "intake", "round": 0, "round_start": 0,
         "risk": None, "surfaces": [], "models": cfg["models"], "reviewers": {}, "reviews": {}, "pr": None,
         "created": now(), "history": [{"at": now(), "stage": "intake"}],
@@ -1457,6 +1541,8 @@ def cmd_create(feature, *opts):
     write_job(data)
     if key:
         print(f"{f['id']}: issue {key}, branch {data['branch']}", file=sys.stderr)
+    if approval:
+        print(f"{f['id']}: {approval_line(approval)}", file=sys.stderr)
     if agent != DEFAULT_AGENT:
         print(f"{f['id']}: coding tool {agent} ({agent_source}): run it with factory.py drive {f['id']}",
               file=sys.stderr)
@@ -1633,7 +1719,9 @@ def push_and_pr(data):
     m = re.search(r"## Scope\n(.*?)(\n## |\Z)", text, re.S)
     if m:
         intake_scope = m.group(1).strip()
+    approved = approval_line(data.get("approval"))
     body = (f"Built by the software factory from [`{data['feature_path']}`]({data['feature_path']}).\n\n"
+            + (f"{approved}\n\n" if approved else "")
             + issue_lines(data, d) +
             f"## Scope\n{intake_scope}\n\n"
             f"The spec, build notes and reviews are in `.factory/jobs/{data['id']}/` in the main checkout. "
@@ -2214,6 +2302,8 @@ def factory_comment(data, event, decision_text=""):
     if data.get("pr"):
         head += f": PR #{data['pr']}"
     lines = [head + "."]
+    if approval_line(data.get("approval")):
+        lines.append(approval_line(data.get("approval")))
     done, total = data.get("subtasks_done"), len(done_when_items(
         (jobs_dir() / data["id"] / "feature.md").read_text() if (jobs_dir() / data["id"] / "feature.md").exists()
         else ""))
@@ -2521,14 +2611,18 @@ def plan_fields_problems(text, meta):
     return problems
 
 
-def task_problems(text, meta):
-    """A task file of epic/ (portfolio/v2): queued only as `status: todo` with `ready: true`, no retired keys, a
-    priority name, `## Done when` checkboxes, comment headings in the format (portfolio-map epic.py's rules)."""
+def task_problems(text, meta, approved=False):
+    """A task file of epic/ (portfolio/v2): queued only as `status: todo` with `ready: true` (`status: todo` alone when
+    the board approved it), no retired keys, a priority name, `## Done when` checkboxes, comment headings in the
+    format (portfolio-map epic.py's rules)."""
     problems = []
     status = meta.get("status", "")
     if status not in EPIC_STATUSES:
         problems.append(f"frontmatter: status '{status}' is not one of {', '.join(EPIC_STATUSES)}")
-    if queue_status(meta, "epic/backlog/000-x.md") != "ready":
+    if approved:
+        if not approvable(meta, "epic/backlog/000-x.md"):
+            problems.append(f"frontmatter: status '{status}': marked ready on the board, only status: todo runs")
+    elif queue_status(meta, "epic/backlog/000-x.md") != "ready":
         problems.append(f"frontmatter: status '{status}', ready '{meta.get('ready', '')}': only status: todo with "
                         "ready: true runs (ready is the owner's approval)")
     for key, why in EPIC_RETIRED.items():
@@ -2548,9 +2642,10 @@ def task_problems(text, meta):
     return problems
 
 
-def feature_problems(text, cfg, path=None):
+def feature_problems(text, cfg, path=None, approved=False):
     """Why a feature file (docs/features/, `status: ready`) or a task file (epic/, `status: todo` + `ready: true`)
-    can't run unattended; `path` (relative to the repo) tells them apart."""
+    can't run unattended; `path` (relative to the repo) tells them apart. approved: the owner marked it ready on the
+    board (`--approved-by`), so a task needs only `status: todo` and a feature `draft` or `ready`."""
     meta = frontmatter(text)
     problems = []
     if not meta:
@@ -2568,10 +2663,14 @@ def feature_problems(text, cfg, path=None):
         if comp and ids is not None and comp not in ids:
             problems.append(f"component '{comp}' is not in docs/project.yaml "
                             f"(known: {', '.join(sorted(ids)) or 'none'})")
-        return problems + task_problems(text, meta)
+        return problems + task_problems(text, meta, approved)
     if not meta.get("title"):
         problems.append("frontmatter: no title")
-    if meta.get("status") != "ready":
+    if approved:
+        if not approvable(meta, path):
+            problems.append(f"frontmatter: status is '{meta.get('status', '')}': marked ready on the board, only "
+                            "'draft' or 'ready' runs")
+    elif meta.get("status") != "ready":
         problems.append(f"frontmatter: status is '{meta.get('status', '')}', only 'ready' runs")
     found = sections(text)
     for name in REQUIRED_SECTIONS:
@@ -2593,11 +2692,16 @@ def check_root():
     return worktree_root().parent.parent / "checks" / worktree_root().name
 
 
-def cmd_check(feature):
+def cmd_check(feature, *opts):
     """Fixed rules for running a feature unattended, then a folder and prompt line for intake's preflight.
 
     A path is read from disk (a feature still on its branch, before the PR); anything else is looked up
-    on the base branch. Nothing is written to the repo: the folder lives next to the worktrees."""
+    on the base branch. Nothing is written to the repo: the folder lives next to the worktrees. With
+    `--approved-by <login>` (marked ready on the board) a task needs no `ready: true`."""
+    try:
+        approval, _ = approval_opts(opts)
+    except Refused as e:
+        raise Refused(f"check {e}") from None
     cfg = load_config()
     path = Path(feature)
     if not path.is_absolute():
@@ -2620,7 +2724,7 @@ def cmd_check(feature):
     rel = (str(path.resolve().relative_to(REPO.resolve())) if on_disk and path.resolve().is_relative_to(REPO.resolve())
            else f"docs/features/{stem}.md")
     repo_path = rel if on_disk else hit[0]["path"]
-    problems += feature_problems(text, cfg, repo_path)
+    problems += feature_problems(text, cfg, repo_path, approved=bool(approval))
     # A feature still on its branch is checked against the checkout (its images come in the same PR); one on the
     # base against the base branch, which is what the job's worktree starts from.
     files = checkout_files() if on_disk else base_files(cfg)
@@ -2642,6 +2746,8 @@ def cmd_check(feature):
     for p in problems:
         print(f"- {p}")
     print(f"agent: {tool} ({source})")
+    if approval:
+        print(f"approval: {approval_line(approval)}")
     print("complexity: " + (f"{hint} (hint; intake decides the tier)" if hint else
                             f"none (intake decides; default {tier_cfg(cfg)['default']})"))
     print(f"references: {len(refs or [])}, images: {len(images)}")
@@ -3888,6 +3994,21 @@ def feature_file(job, status, files, base):
                   f"docs/features/{job}.md nor epic/*/{job}.md is on origin/{base}")
 
 
+def adopted_approval(status, body):
+    """A board approval of a job that ran elsewhere: the status comment's `approval`, else the PR body's *Marked ready
+    on the board* line (the PR was opened by a job with one); {"source": "file"} otherwise."""
+    a = (status or {}).get("approval")
+    if isinstance(a, dict) and APPROVER.match(str(a.get("by") or "")):
+        try:
+            return {"by": a["by"], "at": approval_at(a.get("at")), "source": "board"}
+        except Refused:
+            pass
+    m = re.search(r"^Marked ready on the board by @(\S+) at (\d{4}-\d\d-\d\d) (\d\d:\d\d) UTC\.$", body or "", re.M)
+    if m and APPROVER.match(m.group(1)):
+        return {"by": m.group(1), "at": f"{m.group(2)}T{m.group(3)}:00Z", "source": "board"}
+    return {"source": "file"}
+
+
 def adopt(job, pr=None):
     """Rebuild a minimal job in .factory/jobs/<job>/ from its open factory PR, for a checkout that never ran it (a
     runner, another machine): the branch, the base, the feature file, the issue key and the waiting stage from the
@@ -3967,6 +4088,7 @@ def adopt(job, pr=None):
         "references": [], "images": [], "port": 5100 + 10 * (int(num) % 100), "stage": stage, "round": rnd,
         "round_start": max(0, max_rounds - cfg["max_rounds"]), "risk": None, "surfaces": [], "models": cfg["models"],
         "reviewers": {}, "reviews": {}, "pr": pr, "pr_url": view.get("url"), "created": at,
+        "approval": adopted_approval(status, view.get("body")),
         "adopted": {"at": at, "pr": pr, "from_status": bool(status), "why": why,
                     "subtasks": (status or {}).get("subtasks"),
                     "subtasks_done": (status or {}).get("subtasks_done"),
@@ -4997,7 +5119,7 @@ def main(argv):
         "advance": (cmd_advance, 2), "gate": (cmd_gate, 1), "review-done": (cmd_review_done, 1),
         "finish": (cmd_finish, 1), "feedback": (cmd_feedback, 1), "answer": (cmd_answer, 1),
         "reject": (cmd_reject, 1), "sync": (cmd_sync, 0), "status": (cmd_status, None),
-        "prompt": (cmd_prompt, 2), "check": (cmd_check, 1), "publish": (cmd_publish, 1),
+        "prompt": (cmd_prompt, 2), "check": (cmd_check, None), "publish": (cmd_publish, 1),
         "qa-done": (cmd_qa_done, 1), "started": (cmd_started, 2), "retry": (cmd_retry, 2), "wait": (cmd_wait, 1),
         "watch": (cmd_watch, 1), "timeout": (cmd_timeout, 2), "recover": (cmd_recover, 1),
         "resolve-done": (cmd_resolve_done, 1), "update": (cmd_update, 1), "adopt": (cmd_adopt, 1),
@@ -5012,8 +5134,11 @@ def main(argv):
         return 2
     fn, n = cmds[argv[0]]
     args = argv[1:]
-    if argv[0] == "create" and len(args) in (3, 5):  # create <feature> [--issue-key KEY] [--issue-url URL]
-        n = len(args)
+    if argv[0] in ("create", "check"):  # <feature> and flags (cmd_create and cmd_check parse them)
+        if not args:
+            print(f"usage: factory.py {argv[0]} <feature> [options]", file=sys.stderr)
+            return 2
+        n = None
     if argv[0] in ("update", "adopt") and len(args) == 3:  # <job> --pr N
         n = 3
     if argv[0] == "run-step" and len(args) < 2:

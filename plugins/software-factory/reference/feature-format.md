@@ -110,13 +110,26 @@ now, while you can answer them in the file.
 
 | Status | Who sets it | Meaning |
 |---|---|---|
-| `draft` | you | Being written. The factory ignores it. |
-| `ready` | you | Queued. `/factory run` picks it up. **Only `ready` on the base branch runs**: setting it is your approval to spend a job on it. |
+| `draft` | you | Being written. The factory ignores it, unless the owner marks it ready on portfolio-map's board (below). |
+| `ready` | you | Queued. `/factory run` picks it up. **Only `ready` on the base branch runs**: setting it is your approval to spend a job on it. A `draft` the owner marks ready on portfolio-map's board runs too, with the approval passed as `--approved-by` (below). |
 | `done` | the factory's PR | The builder sets it, and adds a `## Factory` section (job id, date, what was built and what was left out), in the feature's own pull request. Merging the PR closes the feature. |
 | `rejected` | you | Won't do. Add one line under `## Notes` saying why. |
 
 While a job runs, its state (intake, building, waiting for you) lives in the job, not in this file:
 `/factory status` shows it. The factory never edits a feature file on the base branch.
+
+**Marked ready on the board.** portfolio-map's board keeps the owner's *Ready* itself (homelab-gitops ADR 0132):
+the file isn't changed and no PR is opened. The board passes the approval to the factory instead, as
+`factory.py create <feature> --approved-by <login> [--approved-at <ISO-8601 UTC>]` (through
+`/factory run <feature> --approved-by <login>`), and `check` takes the same flag. With it a task file needs only
+`status: todo` and a feature file `status: draft` or `ready`; `done`, `rejected`, `in-progress` and `blocked` are
+still refused, and so is a file that isn't on the base branch or already has a job. The login is a GitHub login
+(letters, digits and single inner hyphens, at most 39) and the time, UTC and not in the future, defaults to now. `job.json` keeps `approval: {"by": "<login>",
+"at": "<YYYY-MM-DDTHH:MM:SSZ>", "source": "board"}` (`{"source": "file"}` when the file's own `ready` started it;
+a job from before 0.16.0 has none; the job's `factory-status/v1` comment publishes it as `approval: {"by", "at"}`, so
+a job adopted on another checkout keeps it), and the PR body and a task's `factory` comment carry the line
+`Marked ready on the board by @<login> at <YYYY-MM-DD HH:MM> UTC.` `factory.py queue` never lists such a file: only
+a run named for it with the approval builds it.
 
 ## Plans, phases and sub-tasks
 
@@ -189,6 +202,7 @@ The factory treats a task file as it treats a feature file, with these differenc
 | | `docs/features/` | `epic/` task file |
 |---|---|---|
 | Queued | `status: ready` | `status: todo` with `ready: true` (only the owner sets it), on the base branch |
+| Marked ready on the board | `status: draft` or `ready`, with `--approved-by` | `status: todo` (no `ready: true`), with `--approved-by`; never queued by a plain run |
 | Job, branch, worktree | `NNN-slug` from the file name | the same: the number is unique across the repo, so `/factory run 003` and `factory/003-*` don't change when a task moves to another phase |
 | Phase | `phase: <plan>/<n>` | the folder: `10-board/` is phase `10`, `backlog/` is the backlog. `phase:`, `plan:`, `subtasks:`, `id:` and `order:` are refused |
 | Priority | an integer, lower first | `highest`, `high`, `medium` (the default), `low`, `lowest`; the queue runs them in that order, then by number |
@@ -208,12 +222,14 @@ commits one change to the task file in the job's own branch, pushes it and only 
   ```markdown
   ### 2026-11-29 16:40 UTC · @SakharamS · factory · job 003-board-columns · round 2
   Recommended for merge after round 2, tier standard: PR #12.
+  Marked ready on the board by @SakharamS at 2026-11-29 15:02 UTC.
   QA ticked 2 of 3 checks.
 
   Built:
   - …
   ```
 
+  The *Marked ready on the board* line is there only for a job the board started (`approval` in `job.json`).
   The login is whose account the job writes as (`FACTORY_COMMENT_LOGIN`, else gh's login, else EPIC.md's `owner`).
   The body is the approver's `## Summary` (and `## For you` when it escalates), with `#` to `###` headings turned
   into `####` and HTML removed, at most 8000 characters; the pre-push secret scan covers it;

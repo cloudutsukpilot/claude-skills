@@ -1,6 +1,6 @@
 {
   "name": "software-factory",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "A software factory for any repo: feature files in docs/features/ (or task files in epic/) go through intake (quick, standard or complex tiers; a spec critic for complex ones), spec, build, the repo's own checks and a gitleaks secret scan (a conflict with the base resolved by an agent), QA of each acceptance criterion, routed reviewers, lessons kept in docs/memory/ for the next job, and an approver, and each ends as a reviewed pull request that you merge.",
   "author": {
     "name": "Sakharam Shinde",
