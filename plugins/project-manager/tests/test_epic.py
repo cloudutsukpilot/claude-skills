@@ -201,13 +201,20 @@ class EpicTest(unittest.TestCase):
         env = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
         subprocess.run(["git", "-C", str(self.repo), *env, "add", "-A"], check=True)
         subprocess.run(["git", "-C", str(self.repo), *env, "commit", "-qm", "init"], check=True)
-        code, out = run(*self.r, "migrate-feature", "docs/features/005-old-feature.md", "--to", "epic/00-foundations")
+        code, out = run(
+            *self.r,
+            "migrate-feature",
+            "docs/features/005-old-feature.md",
+            "--to",
+            "epic/00-foundations",
+            "--keep-ready",
+        )
         self.assertEqual(code, 0, out)
         dest = self.repo / "epic" / "00-foundations" / "005-old-feature.md"
         self.assertFalse(src.exists())
         meta, body, _ = epic.split(dest.read_text())
         self.assertEqual(meta["status"], "todo")
-        self.assertIs(meta["ready"], True)
+        self.assertIs(meta["ready"], True)  # only with --keep-ready
         self.assertEqual(meta["priority"], "high")
         self.assertNotIn("phase", meta)
         self.assertNotIn("subtasks", meta)
@@ -383,6 +390,94 @@ class EpicTest(unittest.TestCase):
         self.assertIn("## Why is missing or empty", out)
         self.assertIn("no summary", out)
         self.assertEqual([e["number"] for e in epic.evidence(self.repo, [], remote=False, only_open=True)], ["002"])
+
+    def test_level3_label_and_new_phase_without_epic(self):
+        (self.repo / "docs" / "project.yaml").write_text(
+            PROJECT.replace(
+                "  - id: ui\n    name: UI\n",
+                "  - id: ui\n    name: UI\n  - id: docs\n    name: Docs\n  - id: docs-api\n    name: Docs - API reference\n"
+                "    parent: docs\n  - id: manifest\n    name: Manifest schema\n    parent: docs-api\n"
+                "  - id: refs\n    name: References\n    parent: docs-api\n",
+            )
+        )
+        self.assertEqual(epic.component_label(self.repo, "manifest"), "Docs - Manifest schema")
+        self.assertEqual(epic.component_label(self.repo, "refs"), "Docs - References")
+        import shutil
+
+        shutil.rmtree(self.repo / "epic")
+        code, out = run(
+            *self.r, "new-phase", "--num", "0", "--title", "Foundations", "--summary", "x", "--reporter", "octo"
+        )
+        self.assertEqual(code, 0, out)
+        meta = epic.split((self.repo / out.strip()).read_text())[0]
+        self.assertEqual((meta["priority"], meta["assignee"]), ("medium", "octo"))
+
+    def test_migrate_live_checks_ready_links_and_move_only(self):
+        self.git("init", "-q")
+        feats = self.repo / "docs" / "features"
+        feats.mkdir()
+        (self.repo / "docs" / "plans").mkdir()
+        (self.repo / "docs" / "guide.md").write_text("guide\n")
+        done = (
+            V1_FEATURE.replace("status: ready", "status: done")
+            .replace("- It is fast", "- It is fast\n- A live check on the real site passes")
+            .replace(
+                "Something.",
+                "Something, see [guide](../guide.md), [sibling](006-other.md) and [plan](../plans/gone.md).",
+            )
+        )
+        (feats / "005-old-feature.md").write_text(done)
+        (feats / "006-other.md").write_text(V1_FEATURE)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "plan")
+        to = "epic/00-foundations"
+        for f in ("005-old-feature.md", "006-other.md"):
+            self.assertEqual(run(*self.r, "migrate-feature", f"docs/features/{f}", "--to", to, "--move-only")[0], 0)
+        self.git("commit", "-qm", "move")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            for f in ("005-old-feature.md", "006-other.md"):
+                code, out = run(*self.r, "migrate-feature", f"{to}/{f}", "--to", to)
+                self.assertEqual(code, 0, out)
+        body = (self.repo / to / "005-old-feature.md").read_text()
+        self.assertIn("- [x] It works", body)
+        self.assertIn("- [ ] A live check on the real site passes", body)  # live checks stay open
+        self.assertIn("[guide](../../docs/guide.md)", body)
+        self.assertIn("[sibling](006-other.md)", body)
+        self.assertIn("doesn't resolve", err.getvalue())
+        self.assertIn("ready: true not carried over", err.getvalue())
+        self.assertNotIn("ready", epic.split((self.repo / to / "006-other.md").read_text())[0])
+        renames = self.git("log", "-1", "--name-status", "--format=", "HEAD")
+        self.assertIn("R100", renames)  # the move commit is renames only
+        self.assertEqual(
+            epic.first_plan(self.repo, epic.path_history(self.repo, f"{to}/005-old-feature.md"))["path"],
+            "docs/features/005-old-feature.md",
+        )
+
+    def test_evidence_cited_prs_blocked_and_created(self):
+        t = epic.load(self.repo)["tasks"][0]
+        t["body"] += "\n## Notes\nBuilt in demo#57 and #58.\n"
+        t["meta"]["status"] = "blocked"
+        t["meta"]["created"] = "2026-11-29"
+        cited = epic.pr_tasks(
+            {
+                "number": 57,
+                "title": "Something",
+                "headRefName": "feat/x",
+                "mergedAt": "2026-11-20T00:00:00Z",
+                "files": [{"path": "api.py"}],
+            }
+        )
+        other = epic.pr_tasks(
+            {"number": 99, "title": "Else", "headRefName": "feat/y", "mergedAt": "2026-11-20", "files": []}
+        )
+        ev = epic.task_evidence(self.repo, t, [cited, other], [])
+        self.assertEqual([b["number"] for b in ev["merged_prs"]], [57])
+        self.assertEqual(ev["created_fix"], "2026-11-20")
+        t["secs"]["Done when"] = "- [ ] live check\n"
+        ev = epic.task_evidence(self.repo, t, [cited], [])
+        self.assertEqual(ev["suggested_status"], "blocked")
+        self.assertFalse(ev["differs"])
 
 
 if __name__ == "__main__":

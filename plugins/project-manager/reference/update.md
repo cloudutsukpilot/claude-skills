@@ -6,7 +6,9 @@ read as `reference/writing.md` asks. Closed items (`done`, `rejected`) are left 
 comments don't change (except a `done` phase's `prs`, when a late PR of it merged). It changes only `epic/` (and
 nothing when everything is already current). A repo without `epic/` gets `setup` instead: say so and stop.
 
-`E` below means `python3 <PLUGIN>/scripts/epic.py --repo <repo root>`, written out in full on every call.
+`E` below means `python3 <PLUGIN>/scripts/epic.py --repo <repo root>`, written out in full on every call. A
+shell variable holding the command doesn't split in zsh; for many calls define a function instead, which works in zsh
+and bash: `E() { python3 <PLUGIN>/scripts/epic.py --repo <repo root> "$@"; }`.
 
 ## 1. Gather the evidence
 
@@ -51,7 +53,11 @@ For each open phase:
 - Add each merged PR that delivers one of its tasks to `prs` (`<repo>#<n>`), once.
 - Rewrite `left` as one line of what is really left (the open tasks and unticked checks, in words), or `Nothing`.
 - `status`: leave the file as `todo` while its tasks carry the status (the Progress table derives it), but write
-  `done` when every task and check is done, and `blocked` when the phase as a whole waits on something.
+  `done` when every task and check is done, and `blocked` when the phase as a whole waits on something. A phase whose
+  tasks are all done shows Done on the board whatever its file says: a phase-level check that is still left gets a
+  task of its own (setup.md, step 8.4).
+- A `blocked` task stays `blocked` (`evidence` keeps it) while the reason in its comments holds; when the owner's
+  step is done, move it on from the evidence and say what unblocked it.
 - Tick its own Done when checks that are now true, with the evidence in the comment.
 
 For the Epic: `status` from the phases (`in-progress` once any is started, `done` only when all are), `status_note`

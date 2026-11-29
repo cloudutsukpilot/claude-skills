@@ -4,7 +4,9 @@ When the user asks for a change in a repo that has `epic/`, the request gets a h
 an existing task, a new task in an existing phase, or a new phase. The work then happens on one branch whose PR also
 carries the task file, so the PR that delivers the work is the one that marks it done.
 
-`E` below means `python3 <PLUGIN>/scripts/epic.py --repo <repo root>`, written out in full on every call.
+`E` below means `python3 <PLUGIN>/scripts/epic.py --repo <repo root>`, written out in full on every call. A
+shell variable holding the command doesn't split in zsh; for many calls define a function instead, which works in zsh
+and bash: `E() { python3 <PLUGIN>/scripts/epic.py --repo <repo root> "$@"; }`.
 
 ## 1. Analyse the request
 

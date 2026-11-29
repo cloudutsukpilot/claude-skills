@@ -8,9 +8,14 @@ open PRs, commits, the code) and rewritten to say what it delivers and where it 
 comment that tells its story (planned → built → now). How each item reads: `reference/writing.md`.
 
 These rules are the onboarding rules portfolio-map's *Onboard…* action uses for `portfolio/v2` (its
-`templates/prompts/onboard.md` follows this file). Change both together.
+`templates/prompts/onboard.md` follows this file). Change both together. portfolio-map also carries ports of
+`epic.py`'s evidence and title code (`backend/portfolio_map/evidence.py`, `epic_style.py`) with a golden test against a
+tagged version of this plugin: a change to `task_evidence`, `history_body`, `component_label`, `area_title` or
+`format_gaps` needs the same change there.
 
-`E` below means `python3 <PLUGIN>/scripts/epic.py --repo <repo root>`, written out in full on every call.
+`E` below means `python3 <PLUGIN>/scripts/epic.py --repo <repo root>`, written out in full on every call. A
+shell variable holding the command doesn't split in zsh; for many calls define a function instead, which works in zsh
+and bash: `E() { python3 <PLUGIN>/scripts/epic.py --repo <repo root> "$@"; }`.
 
 ## 1. Read the repo first
 
@@ -98,15 +103,24 @@ In this order, so each writer has what it needs:
    `status` from the row (Done → `done`, In progress / Built / In review → `in-progress`, Blocked → `blocked`,
    Planned / Next / Not started → `todo`, dropped → `rejected`), `prs` the merged PRs the row names
    (`<repo>#<n>`), `left` the row's *What is left*, `repos` the other repos it changes, `legacy_ids`.
-4. Each feature: `E migrate-feature docs/features/NNN-slug.md --to epic/NN-slug`. It runs `git mv`, converts the
-   front matter (`draft` → `todo`, `ready` → `todo` + `ready: true`, an integer priority to a name, `phase:`,
-   `plan:`, `subtasks:` removed and sub-tasks added as checks), adds `reporter`, `created` from git, `updated`,
-   turns Done when bullets into checkboxes, folds `## Work log` into comments and puts the area label in front of
-   the title (`Backend - APIs: …`; components get their area first, step 2). Then read the file and fix what the
-   script can't: relative links (`../plans/x.md` → the PHASE.md that replaced it), a `## Done when` or `## Why` that
-   a `ready: true` task lacks (add it from the What, or drop `ready` and say so).
+4. Each feature, in two commits so git keeps every file's history (a small file converted in the same commit as
+   its move loses rename detection, and `history` loses its *Planned:* line):
+   1. Move only: `E migrate-feature docs/features/NNN-slug.md --to epic/NN-slug --move-only` for every feature, then
+      commit the renames alone (`git diff --cached -M --stat` shows only renames): *Move the feature files into epic/*.
+   2. Convert in place: `E migrate-feature epic/NN-slug/NNN-slug.md --to epic/NN-slug`. It converts the front matter
+      (`draft` → `todo`, `ready` → `todo` without `ready: true` (it prints a note; `--keep-ready` keeps it, only when
+      the evidence shows nothing is built yet), an integer priority to a name, `phase:`, `plan:`, `subtasks:` removed
+      and sub-tasks added as checks), adds `reporter`, `created` from git, `updated`, turns Done when bullets into
+      checkboxes (ticked on a done feature, except live checks: a real site, the cluster, the owner, after a deploy),
+      folds `## Work log` into comments, rewrites relative links for the new folder (a link to a moved task follows
+      it) and puts the area label in front of the title (`Backend - APIs: …`; components get their area first, step
+      2).
+   3. Read each file and fix what the script can't: the links it reports as not resolving (`../plans/x.md` → the
+      PHASE.md that replaced it), a live check it left open that the evidence shows done, a `## Done when` or
+      `## Why` a task lacks.
 5. New tasks for planned work no feature covers: `E new-task --phase NN --title T --component C --summary S`, then
-   fill What, Why and Done when. Never set `ready: true`: only the owner queues paid factory work.
+   fill What, Why and Done when, and name the PRs that built it in `## Notes` (`portfolio-map#57`): `evidence` and
+   `history` count a PR the task cites. Never set `ready: true`: only the owner queues paid factory work.
 6. Remaining worklog files: append each entry as a `migration` comment (`E comment <file> --login <owner> --source
    migration --ref "worklog <file name>" --body-file <entry>`) on the node it describes, then `git rm` the file.
 7. Old plan files: after their content is in EPIC.md and the PHASE.md files, `git rm docs/plan.md docs/plans/*.md`
@@ -122,11 +136,16 @@ In this order, so each writer has what it needs:
       that are true, and rewrite the title, `summary` and `## What` to describe what was built (done) or what is
       left to build (open). Add the PRs and main files to `## Notes`.
    3. Append its history comment: `E history <file> --now "<status>: <what you found>" --write --login <owner>`.
-   4. Each phase: `status` from its tasks (and `done` only when every task and check is), `prs` every merged PR of
-      its tasks, `left` what is really left, its Done when checks ticked from the evidence, and one `migration`
-      comment: where it was planned (its `legacy_ids`, the old plan's row) and where it stands.
-   5. EPIC.md: `status` from the phases, `status_note` one line on where the plan stands today.
-   6. `E gaps`: 0 items left, or each one explained in the PR body.
+   4. Each phase: `status` from its tasks, `prs` every merged PR of its tasks, `left` what is really left, its Done
+      when checks ticked from the evidence, and one `migration` comment: where it was planned (its `legacy_ids`, the
+      old plan's row) and where it stands. The Progress table shows a phase Done as soon as all its tasks are done,
+      whatever its own file says (portfolio-map's rule): so when a phase-level check is still left (a live check on
+      a real site), give it a task of its own (`Quality - end-to-end: Live check on …`, `todo` or `blocked`), and
+      the phase stays open on the board until that task is done.
+   5. `E evidence --fix-created`: a `created` later than the first merged PR that built the task (git dates the
+      file, not the plan) moves back to that merge date.
+   6. EPIC.md: `status` from the phases, `status_note` one line on where the plan stands today.
+   7. `E gaps`: 0 items left, or each one explained in the PR body.
 9. One `migration` comment on EPIC.md: what was moved from where, and that phase numbers changed (old ids in
    `legacy_ids`).
 10. `E render`, then `E check` until it reports 0 errors.

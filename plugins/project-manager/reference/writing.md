@@ -40,7 +40,7 @@ Tasks (`## What`, `## Why`, `## Done when`, `## Notes`):
 - **Done when** is a `- [ ]` checklist of observable checks (a command, a page, a test). Tick (`- [x]`) each check
   the code or a merged PR shows true; leave the rest unticked and name them in the history comment.
 - **Notes** lists the files to start from, as `` `path` `` (so `epic.py evidence` can check them), and the PRs that
-  built it (`portfolio-map#57`).
+  built it (`portfolio-map#57` or `#57`): `evidence` and `history` count a PR the task cites.
 
 Phases (`## Description`, `## Done when`, `prs`, `left`): the Description says what the feature is for and lists its
 parts; `prs` every merged PR that delivered one of its tasks; `left` one line of what is really left, or `Nothing`.
@@ -57,7 +57,8 @@ change to its file), open PRs, and whether the files it names exist, with a sugg
 |---|---|
 | A merged PR with code changes delivers it, and every check is true | `done`, checks ticked |
 | Some of it merged, or an open PR / factory job works on it | `in-progress` |
-| It waits on a decision, a secret, a sudo step or another repo | `blocked`, the reason in the comment |
+| It waits on a decision, a secret, a sudo step or another repo | `blocked`, the reason in the comment (`evidence` keeps a blocked task blocked until it is fully built) |
+| Built, but a live check (a real site, the cluster, a phone) hasn't run | `in-progress`, the live check unticked; `migrate-feature` leaves live checks unticked |
 | Nothing names it, and the files it names don't exist | `todo` |
 | `evidence` says `check`: the files it names exist but no PR names it | read the files: built → `done` (with the commits that did it); not → `todo` |
 
