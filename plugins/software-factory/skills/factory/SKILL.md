@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready) go through intake (which picks a complexity tier: quick skips the spec writer, complex adds a spec critic) → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
+description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready), or task files in epic/ (status todo with ready true, portfolio/v2), go through intake (which picks a complexity tier: quick skips the spec writer, complex adds a spec critic) → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run, status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
 ---
 
 # Factory
@@ -16,14 +16,16 @@ itself, and it never edits `job.json`: `factory.py` is its only writer and refus
 main checkout (the user's current repo). Write the full command each time: a shell variable holding a
 command (`F="python3 …"; $F queue`) doesn't split into words in zsh.
 
-Reference, read when needed: `$PLUGIN/reference/feature-format.md` (the queue's files),
+Reference, read when needed: `$PLUGIN/reference/feature-format.md` (the queue's files: `docs/features/`, and
+task files in `epic/` under *Tasks in epic/*),
 `$PLUGIN/reference/repo-setup.md` (`.factory/`, checks, config, lenses), `$PLUGIN/reference/memory-format.md`
 (`docs/memory/`, the checklist, the insights step).
 
 ## 1. The loop
 
 ```
-feature (docs/features/NNN-slug.md, status: ready on the base branch)
+feature (docs/features/NNN-slug.md, status: ready; or epic/<phase>/NNN-slug.md, status: todo + ready: true;
+         on the base branch)
   → intake ──NEEDS-INFO→ needs-info (you answer) ──REJECT→ rejected
   ▼ ACCEPT: risk + surfaces + TIER → reviewers routed, worktree created
   │ quick:    factory.py writes a short spec.md (intake's criteria, else Done when) → builder; code lens only
@@ -40,6 +42,7 @@ feature (docs/features/NNN-slug.md, status: ready on the base branch)
   → insights: lessons → docs/memory/, one commit, pushed          (skipped with memory.enabled false)
   → approver → RECOMMEND → PR ready, comment → recommended   ┐ waiting for the user,
              → ESCALATE  → PR ready, comment → needs-human   ┘ who merges or sends feedback
+               (a task in epic/: finish first closes it in the branch: status done, checks, a factory comment)
 ```
 
 | Step | Agent (`subagent_type`) | Model | Writes |
@@ -102,7 +105,8 @@ Set the current repo up (`reference/repo-setup.md`):
    **Show the user the file and ask them to confirm it**: go through the commented-out blocks with them
    (uncomment, edit or delete each), and add what AGENTS.md / CLAUDE.md says the checks are. Don't commit it
    until they have; a `checks.proposed.sh` is merged into `checks.sh` with them and then deleted. Then create
-   `.factory/.gitignore` (from `$PLUGIN/templates/gitignore`),
+   `.factory/.gitignore` (from `$PLUGIN/templates/gitignore`). A repo with `epic/EPIC.md` (portfolio/v2) keeps its
+   plan and tasks there: create nothing in `docs/features/` or `docs/plans/` for it. Otherwise create
    `docs/features/README.md` (from `templates/features-README.md`) and
    `docs/plans/README.md` (from `templates/plans-README.md`), so every repo keeps its plans in the same folder.
    If the repo already has a plan elsewhere (often a single `docs/plan.md`), leave it where it is and add a line
@@ -125,12 +129,22 @@ slug, the user's description turned into **What** and **Why** (ask only if you c
 Status is `ready` unless the user says draft. Commit it on a branch and open a PR (or add it to one the
 user names): only features on the base branch run.
 
+In a repo with `epic/EPIC.md`, write a task file instead, from `$PLUGIN/templates/task.md`: in the folder of the
+phase the user names (`epic/10-board/`), else `epic/backlog/`; the next number free across the whole repo (every
+`epic/**/NNN-*.md`, `docs/features/`, and the `factory/NNN-*` and `portfolio/feature-NNN-*` branches of open PRs);
+`status: todo` with `ready: true` unless the user says draft (then no `ready`); `reporter` and `assignee` the
+user's GitHub login, `created` and `updated` today, a `component` from `docs/project.yaml`, `## Done when` as
+`- [ ]` checks. If the phase's PHASE.md says `done`, its Progress row in EPIC.md changes: run
+`portfolio-map epic render <clone>` (or the project-manager plugin's `epic.py render`) when one is installed.
+
 ### /factory check <feature>
 
 Is a feature ready to run with nobody to ask? Run it before a feature is queued: before its PR is
 opened or merged (a file path on the branch), or for a feature on the base branch (its number).
 
-1. `factory.py check <feature>`. It checks the fixed rules (frontmatter, `status: ready`, non-empty
+1. `factory.py check <feature>`. It checks the fixed rules (frontmatter, `status: ready` — for a task in `epic/`,
+   `status: todo` with `ready: true`, a priority name, no retired `phase:`/`subtasks:`/`plan:`, every `## Done when`
+   line a checkbox, `## Comments` headings in the format — non-empty
    **What**, **Why** and **Done when**, a `component:` that exists in `docs/project.yaml`, the shape of
    `phase:`, `subtasks:`, `agent:` and `complexity:` when present, that every `references:` entry and every image
    the feature links or keeps in `docs/features/assets/NNN-*` exists, the repo set up for the factory) and prints
@@ -228,7 +242,8 @@ moves it back to the stage that failed with a fresh retry budget. Then run the j
 ### /factory reject <job> <reason>
 
 `echo "<reason>" | factory.py reject <job>`: closes its PR and removes its worktree. Tell the user to set the
-feature file's status to `rejected` (or back to `draft`) on the base branch so it isn't queued again.
+feature file's status to `rejected` (or back to `draft`) on the base branch so it isn't queued again; for a task in
+`epic/`, `status: rejected` (or remove `ready: true`), with a comment saying why.
 
 ### /factory sync
 
@@ -302,7 +317,9 @@ the job and tell the user.
   `echo "<the refusal>" | factory.py insights-skip <job>` drops the commit and moves the job to `approve`.
 - **approve**: spawn approver, then `factory.py finish <job>`: marks the PR ready, posts the decision on it,
   and moves the job to `recommended` or `needs-human` (it escalates on its own when the change touches
-  `escalate_paths`).
+  `escalate_paths`). For a task in `epic/` it first closes the task in the job's branch and pushes that commit
+  (`status: done`, the checks QA verified ticked, a `factory` entry under `## Comments`, EPIC.md's Progress row);
+  a `warning:` that it couldn't (a dirty worktree, a refused push) doesn't stop the job: report it.
 - **needs-info / recommended / needs-human**: waiting for the user. Don't move it.
 
 ## 3a. Recovery: failed and stuck agent steps

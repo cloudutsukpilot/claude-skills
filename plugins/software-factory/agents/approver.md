@@ -30,7 +30,9 @@ RECOMMEND only if all of these hold:
   when QA is on). Spot-check at least one yourself.
 - The last gate passed and every review in the last round is PASS, with no Note describing a real
   problem.
-- The feature file is set to `status: done` with a `## Factory` section.
+- The feature file is set to `status: done` with a `## Factory` section. A task file in `epic/` (the paths line
+  says `Task: …`) is the exception: `factory.py finish` closes it after you (status, ticked checks, the `factory`
+  comment, from your `## Summary` and `## For you`), so its status is still `todo` and that is right.
 
 ESCALATE if any fails, or if the change:
 

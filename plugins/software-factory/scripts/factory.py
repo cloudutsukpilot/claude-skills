@@ -70,6 +70,11 @@ Coding tool (claude or copilot; README "Coding tool"):
   factory.py copilot-agents [<dir>]     render agents/*.md as Copilot CLI custom agents in <dir>/agents (COPILOT_HOME)
   factory.py copilot-check              is GitHub Copilot CLI ready for factory steps (installed, token, no trailer)
 
+Tasks in epic/ (portfolio-map's portfolio/v2): a task file epic/<NN-slug|backlog>/NNN-slug.md with `status: todo` and
+`ready: true` is queued like a `ready` feature file (docs/features/ is still read). Its phase is its folder, the
+phase's PHASE.md `agent:` sits between the task's and the project's, `## Done when` is its checklist. `finish` closes
+it in the job's branch: status done, the checks QA verified ticked, a `factory` comment, EPIC.md's Progress row.
+
 <job> is a job id (004-dark-mode) or its number (4). <step> is the agent step of the job's stage: intake,
 spec-writer, spec-critic, builder, qa, resolver, reviewer:<lens>, insights or approver.
 
@@ -565,7 +570,9 @@ def cmd_publish(job):
 
 def cmd_init_check():
     missing = []
-    for p in (".factory/checks.sh", ".factory/.gitignore", "docs/features", "docs/plans"):
+    # A repo on the epic/ layout (portfolio/v2) keeps its plan and tasks in epic/; others in docs/features + plans.
+    queue = ("epic/EPIC.md",) if (REPO / "epic" / "EPIC.md").exists() else ("docs/features", "docs/plans")
+    for p in (".factory/checks.sh", ".factory/.gitignore", *queue):
         if not (REPO / p).exists():
             missing.append(p)
     if not any((REPO / n).exists() for n in ("AGENTS.md", "CLAUDE.md")):
@@ -1032,19 +1039,330 @@ def cmd_init(*opts):
           f"{n_skipped} step(s) left out. Show it to the user and confirm each line before committing it.")
 
 
+# ---------------------------------------------------------------- tasks in epic/ (portfolio-epic/v1)
+# A repo on portfolio-map's `portfolio/v2` keeps its work in epic/ (portfolio-map docs/reference/epic-format.md,
+# homelab-gitops ADR 0129): epic/EPIC.md, a PHASE.md per epic/NN-slug/ folder (and epic/backlog/), one task file per
+# epic/<phase>/NNN-slug.md. The factory builds a task file as it builds a feature file: `status: todo` with
+# `ready: true` (the owner's approval) is queued; the phase is the folder, its `agent:` is in its PHASE.md; the
+# checks are the `- [ ]` lines under `## Done when`. When a job ends, factory.py closes the task in the job's own
+# branch: `status: done`, `ready` dropped, the checks QA verified ticked, a `factory` entry appended to
+# `## Comments`, EPIC.md's Progress row of its phase brought up to date. The rules (paths, headings, statuses) are
+# portfolio-map's backend/portfolio_map/epic.py's; keep them the same. `docs/features/` is read as before until
+# every repo is migrated (the plan's phase 6).
+
+EPIC_PHASE_DIR = re.compile(r"^(?:(?P<num>\d{2})-(?P<slug>[a-z0-9][a-z0-9-]*)|backlog)$")
+EPIC_TASK_FILE = re.compile(r"^(?P<number>\d{3,})-(?P<slug>[a-z0-9][a-z0-9-]*)\.md$")
+EPIC_TASK_PATH = re.compile(
+    r"^epic/(?P<dir>\d{2}-[a-z0-9][a-z0-9-]*|backlog)/(?P<stem>(?P<number>\d{3,})-[a-z0-9][a-z0-9-]*)\.md$")
+FEATURE_PATH = re.compile(r"^docs/features/(?P<stem>\d{3}-[a-z0-9][a-z0-9-]*)\.md$")
+EPIC_STATUSES = ("todo", "in-progress", "done", "blocked", "rejected")
+EPIC_STATUS_WORDS = {"todo": "To do", "in-progress": "In progress", "done": "Done", "blocked": "Blocked",
+                     "rejected": "Rejected"}
+EPIC_PRIORITIES = ("highest", "high", "medium", "low", "lowest")
+EPIC_PRIORITY_RANK = {name: i for i, name in enumerate(EPIC_PRIORITIES, start=1)}
+EPIC_DEFAULT_PRIORITY = "medium"
+COMMENT_SOURCES = ("owner", "factory", "terminal", "agent", "migration")
+LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+COMMENT_HEADING = re.compile(
+    r"^(?P<at>\d{4}-\d{2}-\d{2} \d{2}:\d{2}) UTC · @(?P<login>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))"
+    rf" · (?P<source>{'|'.join(COMMENT_SOURCES)})(?: · (?P<ref>.{{1,80}}))?$")
+COMMENT_MAX = 8000
+# Keys portfolio/v2 retired from a task file (epic.py RETIRED): the folder is the phase, the checklist the sub-tasks.
+EPIC_RETIRED = {"phase": "the folder is the phase", "plan": "there is one plan, epic/",
+                "subtasks": "the checklist under ## Done when", "id": "the path is the id",
+                "order": "the phase's order is its folder number"}
+PROGRESS_BEGIN = "<!-- epic:progress begin -->"
+PROGRESS_END = "<!-- epic:progress end -->"
+
+
+def is_task_path(path):
+    """A task file of the epic/ layout (epic/NN-slug/NNN-slug.md or epic/backlog/NNN-slug.md)."""
+    return bool(EPIC_TASK_PATH.match(str(path or "")))
+
+
+def is_feature_path(path):
+    """A task file in epic/, or a feature file in docs/features/ (portfolio/v1)."""
+    return is_task_path(path) or bool(FEATURE_PATH.match(str(path or "")))
+
+
+def task_phase(path):
+    """(the phase folder, its number or `backlog`) of a task file; (None, None) for a docs/features/ file."""
+    m = EPIC_TASK_PATH.match(str(path or ""))
+    if not m:
+        return None, None
+    d = m.group("dir")
+    return d, ("backlog" if d == "backlog" else d[:2])
+
+
+def queue_status(meta, path):
+    """The factory's word for a file's state: `ready` when it is queued (a feature's `status: ready`, a task's
+    `status: todo` with `ready: true`), else its status as written."""
+    status = str(meta.get("status", ""))
+    if is_task_path(path):
+        return "ready" if status == "todo" and str(meta.get("ready", "")).lower() == "true" else status
+    return status
+
+
+def priority_rank(meta, path):
+    """Lower runs first: a task's priority name (medium without one), a feature's integer (999 without one)."""
+    value = str(meta.get("priority", "") or "")
+    if is_task_path(path):
+        return EPIC_PRIORITY_RANK.get(value or EPIC_DEFAULT_PRIORITY, 999)
+    return int(value) if value.isdigit() else 999
+
+
+def utc_minute():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+def today_utc():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def done_when_checks(text):
+    """The top-level `## Done when` bullets of a file as [{"text", "checked"}], and errors for bullets that are no
+    checkbox (epic.py checklist)."""
+    items, errors = [], []
+    section = body_section(text or "", "Done when")
+    if not section:
+        return items, errors
+    base, fence = None, False
+    for line in section.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence or not line.strip():
+            continue
+        m = BULLET.match(line)
+        indent = len(m.group("indent").expandtabs(4)) if m else None
+        if m and (base is None or indent <= base):
+            base = indent if base is None else base
+            item = m.group("text").strip()
+            box = re.match(r"^\[(?P<mark>[ xX])\]\s+", item)
+            if box:
+                items.append({"text": item[box.end():].strip(), "checked": box.group("mark") in "xX"})
+            else:
+                errors.append(f"## Done when: {item[:60]!r} is not a checkbox (- [ ] or - [x])")
+                items.append({"text": item, "checked": False})
+        elif items:
+            items[-1]["text"] += " " + (m.group("text") if m else line).strip()
+    return [i for i in items if i["text"]], errors
+
+
+def comment_headings(text):
+    """The `### ` headings under a file's `## Comments`, in order."""
+    section = body_section(text or "", "Comments")
+    return [line[4:].strip() for line in (section or "").splitlines() if line.startswith("### ")]
+
+
+def comment_problems(text):
+    """`## Comments` headings that don't follow the format, or repeat (epic.py parse_comments)."""
+    problems, seen = [], set()
+    for h in comment_headings(text):
+        if not COMMENT_HEADING.match(h):
+            problems.append(f"## Comments: heading {h[:80]!r} is not '<YYYY-MM-DD HH:MM> UTC · @<login> · "
+                            f"<{'|'.join(COMMENT_SOURCES)}>[ · <ref>]'")
+        if h in seen:
+            problems.append(f"## Comments: the heading {h[:80]!r} is used twice")
+        seen.add(h)
+    return problems
+
+
+def comment_body(text):
+    """A comment's body as the format takes it: Markdown, `#` to `###` headings demoted to `####` (they would end the
+    entry), HTML tags taken out, at most COMMENT_MAX characters."""
+    out = []
+    for line in (text or "").strip().splitlines():
+        line = re.sub(r"^#{1,3}(\s)", r"####\1", line)
+        out.append(re.sub(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?/?>|<!--.*?-->", "", line))
+    body = "\n".join(out).strip()
+    return body if len(body) <= COMMENT_MAX else body[:COMMENT_MAX - 20].rstrip() + "\n\n… (cut)"
+
+
+def has_comment_ref(text, source, ref):
+    """Is there an entry from `source` whose ref is exactly `ref` (or `ref · <n>`)? What makes an append idempotent:
+    the minute and the login may differ between two runs of the same step."""
+    for h in comment_headings(text):
+        m = COMMENT_HEADING.match(h)
+        if m and m.group("source") == source and re.fullmatch(rf"{re.escape(ref)}(?: · \d+)?", m.group("ref") or ""):
+            return True
+    return False
+
+
+def append_comment(text, login, source, ref, body, at=None):
+    """The file with one `### <at> UTC · @<login> · <source> · <ref>` entry at the end of its `## Comments` (the
+    section is added at the end of the file when it has none). A heading already in the file gets ` · 2` (and so
+    on) on its ref, so the posting key stays unique. Merged entries are never touched."""
+    if not LOGIN.match(login or ""):
+        raise Refused(f"comment: {login!r} is not a GitHub login")
+    if source not in COMMENT_SOURCES:
+        raise Refused(f"comment: source {source!r} is not one of {', '.join(COMMENT_SOURCES)}")
+    ref = " ".join(str(ref or "").split())[:80]
+    at = at or utc_minute()
+    taken = set(comment_headings(text))
+    head = f"{at} UTC · @{login} · {source}"
+    heading, k = head + (f" · {ref}" if ref else ""), 2
+    while heading in taken:
+        heading = f"{head} · {(ref[:74] + ' · ') if ref else ''}{k}"
+        k += 1
+    entry = f"### {heading}\n{comment_body(body)}\n"
+    lines = (text or "").rstrip("\n").split("\n")
+    fence, start = False, None
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        if not fence and re.match(r"^##\s+Comments\s*$", line, re.I):
+            start = i
+            break
+    if start is None:
+        return "\n".join(lines) + f"\n\n## Comments\n\n{entry}"
+    fence, end = False, len(lines)
+    for i in range(start + 1, len(lines)):
+        if lines[i].lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        if not fence and re.match(r"^##\s", lines[i]) and not lines[i].startswith("###"):
+            end = i
+            break
+    before, after = lines[:end], lines[end:]
+    while before and not before[-1].strip():
+        before.pop()
+    out = "\n".join(before) + "\n\n" + entry
+    return out + ("\n" + "\n".join(after) + "\n" if after else "")
+
+
+def set_front(text, values):
+    """The file with top-level front matter keys set (a value of None removes the key), other lines kept as they
+    are; a new key goes at the end of the block."""
+    m = re.match(r"---\n(.*?)\n---\n", text or "", re.S)
+    if not m:
+        raise Refused("the file has no front matter")
+    lines, out, done = m.group(1).split("\n"), [], set()
+    skip = False
+    for line in lines:
+        key = re.match(r"^([A-Za-z_][\w-]*)\s*:", line)
+        if key:
+            skip = False
+            if key.group(1) in values:
+                done.add(key.group(1))
+                v = values[key.group(1)]
+                if v is None:
+                    skip = True  # its block list lines go too
+                    continue
+                out.append(f"{key.group(1)}: {v}")
+                skip = True
+                continue
+        elif skip and (line.startswith((" ", "-")) or not line.strip()):
+            continue
+        else:
+            skip = False
+        out.append(line)
+    out += [f"{k}: {v}" for k, v in values.items() if k not in done and v is not None]
+    return "---\n" + "\n".join(out) + "\n---\n" + text[m.end():]
+
+
+def tick_checks(text, indices):
+    """The file with the given 1-based `## Done when` checks ticked (`- [ ]` → `- [x]`); the others as they are."""
+    want = set(indices or [])
+    if not want:
+        return text
+    lines = text.split("\n")
+    start, fence, n, base = None, False, 0, None
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence:
+            continue
+        if re.match(r"^##\s", line) and not line.startswith("###"):
+            if start is not None:
+                break
+            if re.match(r"^##\s+Done when\s*$", line, re.I):
+                start = i
+            continue
+        if start is None or not line.strip():
+            continue
+        m = BULLET.match(line)
+        if not m:
+            continue
+        indent = len(m.group("indent").expandtabs(4))
+        if base is None or indent <= base:
+            base = indent if base is None else base
+            n += 1
+            if n in want:
+                lines[i] = re.sub(r"^(\s*(?:[-*+]|\d+[.)])\s+)\[ \]", r"\1[x]", line, count=1)
+    return "\n".join(lines)
+
+
+def phase_file_status(file_status, tasks, backlog=False):
+    """A phase's status from the files alone (epic.py file_phase_status): blocked, rejected or done in PHASE.md win;
+    else all its tasks done → done, any started or done → in-progress, else the file's. The backlog is never done."""
+    if file_status in ("blocked", "rejected") or (file_status == "done" and not backlog):
+        return file_status
+    active = [s for s in tasks if s != "rejected"]
+    if active and all(s == "done" for s in active) and not backlog:
+        return "done"
+    if any(s in ("in-progress", "in-review", "done") for s in active):
+        return "in-progress"
+    return "todo" if file_status == "done" else (file_status if file_status in EPIC_STATUSES else "todo")
+
+
+def phase_status_on_disk(root, phase_dir):
+    """The files-only status of epic/<phase_dir>/ in a checkout."""
+    folder = Path(root) / "epic" / phase_dir
+    phase = folder / "PHASE.md"
+    own = frontmatter(phase.read_text()).get("status", "todo") if phase.is_file() else "todo"
+    tasks = [frontmatter(p.read_text()).get("status", "todo") for p in sorted(folder.glob("*.md"))
+             if EPIC_TASK_FILE.match(p.name)]
+    return phase_file_status(own, tasks, phase_dir == "backlog")
+
+
+def progress_with_status(epic_text, phase_dir, status):
+    """EPIC.md with the Status cell of its phase's Progress row (the row linking `<phase_dir>/PHASE.md`, between the
+    markers) set to `status` in words. Only that cell changes, so titles, PRs and what is left stay as
+    `portfolio-map epic render` wrote them; a table without that row is left alone."""
+    b, e = epic_text.find(PROGRESS_BEGIN), epic_text.find(PROGRESS_END)
+    if b < 0 or e < b:
+        return epic_text
+    table = epic_text[b:e]
+    word = EPIC_STATUS_WORDS.get(status, "To do")
+    link = f"]({phase_dir}/PHASE.md)"
+    rows = table.split("\n")
+    for i, row in enumerate(rows):
+        if row.startswith("| [") and link in row:
+            # | [NN. title](dir/PHASE.md) | Status | PRs | left |: the status is the cell after the link's
+            cells = re.split(r"(?<!\\)\|", row)
+            if len(cells) >= 4:
+                cells[2] = f" {word} "
+                rows[i] = "|".join(cells)
+            break
+    return epic_text[:b] + "\n".join(rows) + epic_text[e:]
+
+
 def features_on_base(cfg):
+    """The queue's files on the base branch: docs/features/NNN-slug.md (portfolio/v1) and epic/<phase>/NNN-slug.md
+    (portfolio/v2), each with its factory status (`ready` = queued), title, priority rank and, for a task, its phase."""
     base = cfg["base_branch"]
     sh("git", "fetch", "-q", "origin", base, cwd=REPO)
-    names = sh("git", "ls-tree", "--name-only", f"origin/{base}", "docs/features/", cwd=REPO, check=False)
+    names = sh("git", "ls-tree", "-r", "--name-only", f"origin/{base}", "--", "docs/features/", "epic/", cwd=REPO,
+               check=False)
     out = []
     for path in names.splitlines():
-        stem = Path(path).stem
-        if not re.match(r"\d{3}-", stem):
+        if not is_feature_path(path):
             continue
         meta = frontmatter(sh("git", "show", f"origin/{base}:{path}", cwd=REPO))
-        out.append({"id": stem, "path": path, "status": meta.get("status", ""),
-                    "title": meta.get("title", ""), "priority": int(meta.get("priority", 999) or 999)})
+        phase_dir, phase = task_phase(path)
+        out.append({"id": Path(path).stem, "path": path, "status": queue_status(meta, path),
+                    "file_status": meta.get("status", ""), "title": meta.get("title", ""),
+                    "priority": priority_rank(meta, path), "layout": "epic" if phase_dir else "features",
+                    "phase_dir": phase_dir, "phase": phase})
     return sorted(out, key=lambda f: (f["priority"], f["id"]))
+
+
+def phase_text_on_base(cfg, phase_dir):
+    """epic/<phase_dir>/PHASE.md as the base branch has it ("" without one)."""
+    if not phase_dir:
+        return ""
+    return sh("git", "show", f"origin/{cfg['base_branch']}:epic/{phase_dir}/PHASE.md", cwd=REPO, check=False)
 
 
 def cmd_queue():
@@ -1071,7 +1389,8 @@ def cmd_queue():
             if project is None:
                 project = project_text(cfg)
             tool, _ = resolve_agent(frontmatter(sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}",
-                                                   cwd=REPO) + "\n"), project)
+                                                   cwd=REPO) + "\n"), project,
+                                    phase_of(f["path"], lambda d: phase_text_on_base(cfg, d)))
             rows.append(f"new\t{f['id']}\tready\t{f['title']}" + (f"\tagent {tool}" if tool != DEFAULT_AGENT else ""))
     active = sum(1 for r in rows if r.startswith("resume"))
     mode = ", mode non-interactive" if NON_INTERACTIVE else ""
@@ -1089,6 +1408,9 @@ def cmd_create(feature, *opts):
     cfg = load_config()
     f = find_feature(feature, cfg)
     if f["status"] != "ready":
+        if f.get("layout") == "epic":
+            raise Refused(f"{f['path']} has status '{f['file_status']}' without ready: true on "
+                          f"origin/{cfg['base_branch']}; only status: todo with ready: true runs")
         raise Refused(f"{f['id']} has status '{f['status']}' on origin/{cfg['base_branch']}; only 'ready' runs")
     d = jobs_dir() / f["id"]
     if (d / "job.json").exists():
@@ -1101,7 +1423,8 @@ def cmd_create(feature, *opts):
     text = sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}", cwd=REPO)
     (d / "feature.md").write_text(text + "\n")
     meta = frontmatter(text + "\n")
-    agent, agent_source = resolve_agent(meta, project_text(cfg))
+    agent, agent_source = resolve_agent(meta, project_text(cfg),
+                                        phase_of(f["path"], lambda d: phase_text_on_base(cfg, d)))
     tree = base_files(cfg)
     refs, _ = frontmatter_list(text + "\n", "references")
     for r in refs or []:
@@ -1120,6 +1443,7 @@ def cmd_create(feature, *opts):
     key = issue["key"] if issue else None
     data = {
         "id": f["id"], "title": f["title"], "feature_path": f["path"], "base": cfg["base_branch"],
+        "layout": f.get("layout") or "features", "phase": f.get("phase"),
         "branch": job_branch(f["id"], key), "worktree": str(worktree_root() / f["id"]),
         "issue_key": key, "issue_url": issue["url"] if issue else None,
         "issue_subtasks": issue["subtasks"] if issue else [],
@@ -1144,7 +1468,7 @@ def find_feature(feature, cfg):
     hit = [f for f in features_on_base(cfg) if f["id"] == feature or f["id"].startswith(f"{feature.zfill(3)}-")
            or f["path"] == feature or f["id"] == Path(feature).stem]
     if not hit:
-        raise Refused(f"no feature {feature} in docs/features/ on origin/{cfg['base_branch']}")
+        raise Refused(f"no feature {feature} in docs/features/ or epic/ on origin/{cfg['base_branch']}")
     return hit[0]
 
 
@@ -1789,6 +2113,7 @@ def cmd_qa_done(job):
         (d / "decision.md").write_text(
             f"ESCALATE\n\n## Summary\n- QA still fails criteria {', '.join(map(str, failed))} after "
             f"{cfg['max_rounds']} rounds.\n\n## For you\nRead round-{n}/qa.md and the worktree at {data['worktree']}.\n")
+        task_comment(data, cfg, "needs-human", (d / "decision.md").read_text())
         move(data, "needs-human", "qa failed, rounds exhausted")
     done = len(qa["criteria"]) - len(failed)
     feat = f", feature sub-tasks {len(data['subtasks_done'])}/{len(subs)}" if subs else ""
@@ -1822,6 +2147,7 @@ def cmd_review_done(job):
         (jobs_dir() / job / "decision.md").write_text(
             f"ESCALATE\n\n## Summary\n- Review rounds exhausted; CHANGES still open from: {', '.join(changes)}.\n\n"
             f"## For you\nRead round-{n}/review-*.md.\n")
+        task_comment(data, cfg, "needs-human", (jobs_dir() / job / "decision.md").read_text())
         move(data, "needs-human", "review rounds exhausted")
     print(f"{job}: round {n} " + ", ".join(f"{r} {v}" for r, v in verdicts.items()) + f" → {data['stage']}")
 
@@ -1851,12 +2177,106 @@ def cmd_finish(job):
                 "itself, which the owner always decides: " + "; ".join(allow) + "\n" + text.split("\n", 1)[1])
         decision.write_text(text)
     wt = data["worktree"]
+    if task_comment(data, cfg, "recommended" if verdict == "RECOMMEND" else "needs-human", text, close=True):
+        print(f"{job}: closed {data['feature_path']} in the branch (status done, factory comment)", file=sys.stderr)
     sh("gh", "pr", "ready", str(data["pr"]), cwd=wt, check=False)
     sh("gh", "pr", "comment", str(data["pr"]), "--body-file", "-", cwd=wt,
        input=f"**Software factory: {verdict}** (round {data['round']})\n\n" + text.split("\n", 1)[1].strip()
        + "\n\nThe factory never merges. Merge this PR to accept it, or send feedback with `/factory feedback`.")
     move(data, "recommended" if verdict == "RECOMMEND" else "needs-human")
     print(f"{job}: {verdict} → {data['stage']} PR #{data['pr']}")
+
+
+# -- closing a task in epic/: status, checks, the factory comment, the Progress row (in the job's own branch)
+
+def comment_login(data, wt):
+    """Whose account writes the job's comment (agents write as the owner, ADR 0128): FACTORY_COMMENT_LOGIN, else the
+    login of gh's token, else EPIC.md's `owner` (an App's installation token has no user)."""
+    for login in (os.environ.get("FACTORY_COMMENT_LOGIN"), data.get("comment_login")):
+        if login and LOGIN.match(login):
+            return login
+    login = sh("gh", "api", "user", "--jq", ".login", cwd=wt, check=False).strip()
+    if not LOGIN.match(login or ""):
+        epic = Path(wt) / "epic" / "EPIC.md"
+        login = frontmatter(epic.read_text()).get("owner", "") if epic.is_file() else ""
+    if not LOGIN.match(login or ""):
+        raise Refused("no login for the task's comment: set FACTORY_COMMENT_LOGIN, log gh in, or give EPIC.md an owner")
+    data["comment_login"] = login
+    return login
+
+
+def factory_comment(data, event, decision_text=""):
+    """The body of the job's `factory` comment: what happened, the PR, the checks QA ticked, the approver's summary."""
+    words = {"recommended": "Recommended for merge", "needs-human": "Waiting for the owner (escalated)"}
+    head = f"{words.get(event, event)} after round {data.get('round', 0)}"
+    if data.get("tier"):
+        head += f", tier {data['tier']}"
+    if data.get("pr"):
+        head += f": PR #{data['pr']}"
+    lines = [head + "."]
+    done, total = data.get("subtasks_done"), len(done_when_items(
+        (jobs_dir() / data["id"] / "feature.md").read_text() if (jobs_dir() / data["id"] / "feature.md").exists()
+        else ""))
+    if total:
+        lines.append(f"QA ticked {len(done or [])} of {total} checks.")
+    for name, label in (("Summary", "Built"), ("For you", "For the owner")):
+        part = (body_section(decision_text or "", name) or "").strip()
+        if part and part not in ("N/A", "None."):
+            lines += ["", f"{label}:", part[:3000]]
+    return "\n".join(lines)
+
+
+def task_comment(data, cfg, event, decision_text="", close=False):
+    """Append the job's `factory` comment to its task file in the job's branch (once per job, round and event: the
+    ref `job <id> · round <n>` plus the event), commit and push it. With close (the job ended at the approver):
+    `status: done`, `ready` dropped, `updated`, the checks QA verified ticked, and EPIC.md's Progress row of the
+    phase brought up to date. Nothing for a docs/features/ job (its builder writes `## Factory`). Best effort for a
+    dirty worktree or a refused push: a warning, the commit undone, and the job goes on."""
+    path = data.get("feature_path")
+    if not is_task_path(path) or not data.get("worktree"):
+        return None
+    wt = Path(data["worktree"])
+    target = wt / path
+    if not target.is_file():
+        print(f"warning: {data['id']}: {path} is not in the worktree; no comment", file=sys.stderr)
+        return None
+    if git(wt, "status", "--porcelain", check=False):
+        print(f"warning: {data['id']}: the worktree has uncommitted changes; no comment on {path}", file=sys.stderr)
+        return None
+    text = target.read_text()
+    new = text
+    if close:
+        new = set_front(new, {"status": "done", "ready": None})
+        new = tick_checks(new, data.get("subtasks_done") or [])
+    ref = f"job {data['id']} · round {data.get('round', 0)}" + ("" if close else f" · {event}")
+    if not has_comment_ref(new, "factory", ref):
+        new = append_comment(new, comment_login(data, wt), "factory", ref, factory_comment(data, event, decision_text))
+    changed = []
+    if new != text:
+        target.write_text(set_front(new, {"updated": today_utc()}))
+        changed.append(path)
+    epic = wt / "epic" / "EPIC.md"
+    if close and epic.is_file():
+        phase_dir, _ = task_phase(path)
+        before = epic.read_text()
+        after = progress_with_status(before, phase_dir, phase_status_on_disk(wt, phase_dir))
+        if after != before:
+            epic.write_text(after)
+            changed.append("epic/EPIC.md")
+    if not changed:
+        return "unchanged"
+    git(wt, "add", "--", *changed)
+    verb = "Close" if close else "Comment on"
+    git(wt, "commit", "-q", "-m", subject(data, f"{verb} task {data['id']} ({event}, round {data.get('round', 0)})"))
+    try:
+        scan_before_push(data, cfg)
+        push_and_pr(data)
+    except Refused as e:
+        git(wt, "reset", "-q", "--hard", "HEAD~1", check=False)
+        print(f"warning: {data['id']}: the task's comment was not pushed ({e}); the commit is undone",
+              file=sys.stderr)
+        return None
+    return "pushed"
 
 
 def next_file(d, prefix):
@@ -1980,6 +2400,10 @@ def prompt_text(job, role):
         line += " Mode: non-interactive."
     if role == "resolver" and data.get("resolving"):
         line += f" Resolve: {data['resolving']['mode']}."
+    if is_task_path(data.get("feature_path")):
+        phase = data.get("phase") or task_phase(data["feature_path"])[1]
+        line += (f" Task: {data['feature_path']} (epic/ layout, phase {phase}; factory.py closes it when the job "
+                 "ends: don't edit its status, checks or comments).")
     if data.get("adopted"):
         line += f" Adopted: from PR #{data['adopted']['pr']} (no spec.md or build.md here; read adopted.md)."
     if data.get("issue_key") and role in ("builder", "resolver", "insights"):
@@ -2097,11 +2521,54 @@ def plan_fields_problems(text, meta):
     return problems
 
 
-def feature_problems(text, cfg):
+def task_problems(text, meta):
+    """A task file of epic/ (portfolio/v2): queued only as `status: todo` with `ready: true`, no retired keys, a
+    priority name, `## Done when` checkboxes, comment headings in the format (portfolio-map epic.py's rules)."""
+    problems = []
+    status = meta.get("status", "")
+    if status not in EPIC_STATUSES:
+        problems.append(f"frontmatter: status '{status}' is not one of {', '.join(EPIC_STATUSES)}")
+    if queue_status(meta, "epic/backlog/000-x.md") != "ready":
+        problems.append(f"frontmatter: status '{status}', ready '{meta.get('ready', '')}': only status: todo with "
+                        "ready: true runs (ready is the owner's approval)")
+    for key, why in EPIC_RETIRED.items():
+        if key in meta:
+            problems.append(f"frontmatter: {key} is retired under portfolio/v2 ({why})")
+    if meta.get("priority") and meta["priority"] not in EPIC_PRIORITIES:
+        problems.append(f"frontmatter: priority '{meta['priority']}' is not one of {', '.join(EPIC_PRIORITIES)}")
+    if not meta.get("component"):
+        problems.append("frontmatter: no component (a task names a component id from docs/project.yaml)")
+    _, errors = done_when_checks(text)
+    problems += errors
+    problems += comment_problems(text)
+    if "agent" in meta and meta["agent"] not in AGENTS:
+        problems.append(f"frontmatter: agent '{meta['agent']}' is not one of {', '.join(AGENTS)}")
+    if "complexity" in meta and str(meta["complexity"]).lower() not in TIERS:
+        problems.append(f"frontmatter: complexity '{meta['complexity']}' is not one of {', '.join(TIERS)}")
+    return problems
+
+
+def feature_problems(text, cfg, path=None):
+    """Why a feature file (docs/features/, `status: ready`) or a task file (epic/, `status: todo` + `ready: true`)
+    can't run unattended; `path` (relative to the repo) tells them apart."""
     meta = frontmatter(text)
     problems = []
     if not meta:
         return ["no frontmatter (a --- block with title and status)"]
+    if is_task_path(path):
+        if not meta.get("title"):
+            problems.append("frontmatter: no title")
+        found = sections(text)
+        for name in REQUIRED_SECTIONS:
+            if not found.get(name):
+                hint = " (a - [ ] checklist, one observable check per line)" if name == "Done when" else ""
+                problems.append(f"## {name} is missing or empty{hint}")
+        comp = meta.get("component")
+        ids = component_ids()
+        if comp and ids is not None and comp not in ids:
+            problems.append(f"component '{comp}' is not in docs/project.yaml "
+                            f"(known: {', '.join(sorted(ids)) or 'none'})")
+        return problems + task_problems(text, meta)
     if not meta.get("title"):
         problems.append("frontmatter: no title")
     if meta.get("status") != "ready":
@@ -2141,17 +2608,19 @@ def cmd_check(feature):
         hit = [f for f in features_on_base(cfg) if f["id"] == feature
                or f["id"].startswith(f"{feature.zfill(3)}-") or f["path"] == feature]
         if not hit:
-            raise Refused(f"no feature {feature}: not a file, and not in docs/features/ on origin/{cfg['base_branch']}")
+            raise Refused(f"no feature {feature}: not a file, and not in docs/features/ or epic/ on "
+                          f"origin/{cfg['base_branch']}")
         text, stem = sh("git", "show", f"origin/{cfg['base_branch']}:{hit[0]['path']}", cwd=REPO), hit[0]["id"]
     if not re.match(r"\d{3}-[a-z0-9-]+$", stem):
         raise Refused(f"{stem}: feature files are named NNN-slug.md")
     problems = []
     if not (REPO / ".factory" / "checks.sh").exists():
         problems.append(f"{REPO.name} is not set up for the software factory: run /factory init and merge it")
-    problems += feature_problems(text, cfg)
     on_disk = path.is_file()
     rel = (str(path.resolve().relative_to(REPO.resolve())) if on_disk and path.resolve().is_relative_to(REPO.resolve())
            else f"docs/features/{stem}.md")
+    repo_path = rel if on_disk else hit[0]["path"]
+    problems += feature_problems(text, cfg, repo_path)
     # A feature still on its branch is checked against the checkout (its images come in the same PR); one on the
     # base against the base branch, which is what the job's worktree starts from.
     files = checkout_files() if on_disk else base_files(cfg)
@@ -2165,7 +2634,10 @@ def cmd_check(feature):
         old.unlink()
     (folder / "feature.md").write_text(text if text.endswith("\n") else text + "\n")
     block = write_checklist(folder, None, cfg)
-    tool, source = resolve_agent(frontmatter(text), project_text(cfg))
+    read_phase = (lambda d: (REPO / "epic" / d / "PHASE.md").read_text()
+                  if (REPO / "epic" / d / "PHASE.md").is_file() else "") if on_disk \
+        else (lambda d: phase_text_on_base(cfg, d))
+    tool, source = resolve_agent(frontmatter(text), project_text(cfg), phase_of(repo_path, read_phase))
     print("problems: " + ("none" if not problems else str(len(problems))))
     for p in problems:
         print(f"- {p}")
@@ -2301,6 +2773,17 @@ def quick_criteria(intake_text, feature_text):
     return (items, "the feature's Done when") if items else ([], None)
 
 
+def closing_requirement(data):
+    """The spec's last requirement: how the job closes its feature or task file."""
+    path = data.get("feature_path")
+    if is_task_path(path):
+        return (f"Leave the front matter, the `## Done when` checks and `## Comments` of `{path}` as they are: "
+                "factory.py closes the task in this branch when the job ends (status: done, the checks QA verified "
+                "ticked, a factory comment with what was built and left out, EPIC.md's Progress row).")
+    return (f"Set `status: done` in `{path}` and add a `## Factory` section with the job id ({data['id']}), today's "
+            "date, what was built and what was left out.")
+
+
 def quick_spec(data, intake_text, feature_text, criteria, origin):
     """The short spec.md of a quick job: the scope and assumptions from intake.md, the criteria, the closing rule."""
     scope = (body_section(intake_text, "Scope") or "").strip() or "- See feature.md."
@@ -2312,8 +2795,7 @@ def quick_spec(data, intake_text, feature_text, criteria, origin):
             f"## Summary\n- A quick change: {title}.\n- Acceptance criteria from {origin}.\n\n"
             f"## Context\nIntake's Scope:\n\n{scope}\n\n"
             f"## Requirements\n1. Every acceptance criterion below holds.\n"
-            f"2. Set `status: done` in `{data.get('feature_path')}` and add a `## Factory` section with the job id "
-            f"({data['id']}), today's date, what was built and what was left out.\n\n"
+            f"2. {closing_requirement(data)}\n\n"
             f"## Acceptance criteria\n{crit}\n\n"
             "## Docs\nWhat the repo's AGENTS.md (or CLAUDE.md) asks for with a change like this, else None.\n\n"
             "## Out of scope\nAnything beyond intake's Scope.\n\n"
@@ -2428,13 +2910,15 @@ def feature_images(feature_id, text, feature_path, files):
     an asset of this feature that isn't an image."""
     num = feature_id[:3]
     found, problems = [], []
+    folder = os.path.dirname(feature_path or f"docs/features/{feature_id}.md")
+    # A feature's images are in docs/features/assets/, a task's in its phase folder's assets/ (epic/NN-slug/assets/).
+    assets = f"{folder}/assets" if is_task_path(feature_path) else ASSETS_DIR
     for f in files:
-        if f.startswith(f"{ASSETS_DIR}/") and Path(f).name.startswith(f"{num}-"):
+        if f.startswith(f"{assets}/") and Path(f).name.startswith(f"{num}-"):
             if Path(f).suffix.lower() in IMAGE_EXT:
                 found.append(f)
             else:
-                problems.append(f"{f}: {ASSETS_DIR}/ holds images only ({', '.join(IMAGE_EXT)})")
-    folder = os.path.dirname(feature_path or f"docs/features/{feature_id}.md")
+                problems.append(f"{f}: {assets}/ holds images only ({', '.join(IMAGE_EXT)})")
     body = re.sub(r"^---\n.*?\n---\n", "", text or "", count=1, flags=re.S)
     for link in IMAGE_LINK.findall(body):
         if re.match(r"^[A-Za-z][\w+.-]*:", link) or link.startswith("#"):
@@ -2443,7 +2927,7 @@ def feature_images(feature_id, text, feature_path, files):
         if path.startswith(".."):
             problems.append(f"image `{link}` leaves the repo")
         elif path not in files:
-            problems.append(f"image `{link}` is not in the repo (put it in {ASSETS_DIR}/{num}-<name>.png)")
+            problems.append(f"image `{link}` is not in the repo (put it in {assets}/{num}-<name>.png)")
         elif path not in found:
             found.append(path)
     return sorted(dict.fromkeys(found)), problems
@@ -3386,19 +3870,22 @@ def feature_file(job, status, files, base):
     """The job's feature file: the status comment's, else the docs/features/NNN-*.md the PR changes, else the one on
     the base."""
     num = job[:3]
-    ok = lambda p: bool(re.fullmatch(rf"docs/features/{num}-[^/]+\.md", p or ""))
+    ok = lambda p: is_feature_path(p) and Path(p).name.startswith(f"{num}-")
     if ok((status or {}).get("feature_file")):
         return status["feature_file"]
     changed = [p for p in files if ok(p)]
-    if f"docs/features/{job}.md" in changed:
-        return f"docs/features/{job}.md"
+    exact = [p for p in changed if Path(p).stem == job]
+    if len(exact) == 1:
+        return exact[0]
     if len(changed) == 1:
         return changed[0]
-    on_base = sh("git", "ls-tree", "--name-only", f"origin/{base}", f"docs/features/{job}.md", cwd=REPO, check=False)
+    on_base = [p for p in sh("git", "ls-tree", "-r", "--name-only", f"origin/{base}", "--", "docs/features/", "epic/",
+                             cwd=REPO, check=False).splitlines() if ok(p) and Path(p).stem == job]
     if on_base:
-        return on_base
+        return on_base[0]
     raise Refused(f"can't tell the feature file of {job}: the status comment names none, the PR changes "
-                  f"{len(changed)} docs/features/{num}-*.md files and docs/features/{job}.md is not on origin/{base}")
+                  f"{len(changed)} docs/features/{num}-*.md or epic/*/{num}-*.md files and neither "
+                  f"docs/features/{job}.md nor epic/*/{job}.md is on origin/{base}")
 
 
 def adopt(job, pr=None):
@@ -3452,7 +3939,8 @@ def adopt(job, pr=None):
         raise Refused(f"{path} is neither on {head} nor on origin/{base}")
     meta = frontmatter(text + "\n")
     key = issue_key((status or {}).get("issue_key")) or branch_key
-    agent, agent_source = resolve_agent(meta, project_text(cfg))
+    agent, agent_source = resolve_agent(meta, project_text(cfg),
+                                        phase_of(path, lambda d: phase_text_on_base(cfg, d)))
     pr_title_text = view.get("title") or ""
     if key:
         pr_title_text = re.sub(rf"^{re.escape(key)}:?\s+", "", pr_title_text)
@@ -3898,11 +4386,26 @@ def project_agents(text):
     return project, phases
 
 
-def resolve_agent(meta, manifest_text):
-    """(tool, where it comes from) for a feature's frontmatter: feature → phase → project → default."""
+def phase_of(path, read):
+    """(phase number, its PHASE.md text) for a task file in epic/, read with read(<phase folder>); None for a
+    docs/features/ file (its phase is the `phase:` key)."""
+    phase_dir, num = task_phase(path)
+    return (num, read(phase_dir) or "") if phase_dir else None
+
+
+def resolve_agent(meta, manifest_text, phase=None):
+    """(tool, where it comes from) for a feature's frontmatter: feature → phase → project → default. For a task in
+    epic/, `phase` is (its phase number, its PHASE.md text) and the phase's tool is PHASE.md's `agent:`."""
     tool = str(meta.get("agent") or "").lower()
     if tool in AGENTS:
         return tool, "feature"
+    if phase is not None:
+        num, text = phase
+        ptool = str(frontmatter(text or "").get("agent") or "").lower()
+        if ptool in AGENTS:
+            return ptool, f"phase {num}"
+        project, _ = project_agents(manifest_text)
+        return (project, "project") if project else (DEFAULT_AGENT, "default")
     project, phases = project_agents(manifest_text)
     phase = normalize_phase(meta.get("phase"))
     if phase and phase in phases:
@@ -3942,12 +4445,20 @@ def cmd_agent_for(feature):
     path = path if path.is_absolute() else Path.cwd() / path
     if path.is_file():
         manifest = REPO / "docs" / "project.yaml"
-        tool, source = resolve_agent(frontmatter(path.read_text()), manifest.read_text() if manifest.exists() else "")
+        try:
+            rel = path.resolve().relative_to(REPO.resolve()).as_posix()
+        except ValueError:
+            rel = path.name
+        phase_md = lambda d: (REPO / "epic" / d / "PHASE.md").read_text() \
+            if (REPO / "epic" / d / "PHASE.md").is_file() else ""
+        tool, source = resolve_agent(frontmatter(path.read_text()), manifest.read_text() if manifest.exists() else "",
+                                     phase_of(rel, phase_md))
         print(f"{tool}\t{source}\t{path.stem}")
         return
     f = find_feature(feature, cfg)
     text = sh("git", "show", f"origin/{cfg['base_branch']}:{f['path']}", cwd=REPO) + "\n"
-    tool, source = resolve_agent(frontmatter(text), project_text(cfg))
+    tool, source = resolve_agent(frontmatter(text), project_text(cfg),
+                                 phase_of(f["path"], lambda d: phase_text_on_base(cfg, d)))
     print(f"{tool}\t{source}\t{f['id']}")
 
 

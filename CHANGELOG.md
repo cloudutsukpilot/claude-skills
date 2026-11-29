@@ -2,6 +2,26 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.15.0 — 2026-11-29
+
+- Task files in `epic/` (portfolio-map's `portfolio-epic/v1`, homelab-gitops ADR 0129) are queued and built like
+  feature files: `epic/<NN-slug|backlog>/NNN-slug.md` with `status: todo` and `ready: true` on the base branch. The
+  phase is the folder (`phase` in `job.json`, `Task: … phase 10` on every prompt line), the phase's `PHASE.md`
+  `agent:` picks the coding tool between the task's and the project's (`agent-for` says `phase 10`), priority names
+  order the queue, `## Done when` is a checkbox list that QA reports item by item, and images are the phase
+  folder's `assets/NNN-*`. `docs/features/` is still read (until the plan's phase 6), so both layouts work.
+- `check` knows the task rules: `status: todo` with `ready: true`, no retired `phase:`, `plan:`, `subtasks:`, `id:`
+  or `order:`, a priority name, a `component:`, every Done when line a checkbox, `## Comments` headings in the
+  format. `init-check` takes `epic/EPIC.md` in place of `docs/features` and `docs/plans`; `/factory init` writes
+  neither for such a repo, and `/factory new` writes a task file (`templates/task.md`) in the phase or `backlog/`.
+- A task is closed by `factory.py`, not the builder: `finish` commits, scans and pushes one change to the task in
+  the job's branch before the PR is marked ready (`status: done`, `ready` removed, `updated`, the checks QA verified
+  ticked, one `### <time> UTC · @<login> · factory · job <id> · round <n>` entry under `## Comments` from the
+  approver's summary, and the Status cell of the phase's row in EPIC.md's Progress table). A job that runs out of
+  rounds in QA or review gets a `· needs-human` entry. Each entry is written once per job, round and event; the
+  login is `FACTORY_COMMENT_LOGIN`, else gh's, else EPIC.md's `owner`. `adopt` finds a task file as it finds a
+  feature file. Checked against portfolio-map's `epic check` on its `epic-demo` fixture.
+
 ## project-manager 0.3.0 — 2026-11-29
 
 - `setup` checks every moved task against the repo instead of copying the old file's status: `epic.py evidence`

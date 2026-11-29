@@ -118,4 +118,5 @@ For NEEDS-INFO only: numbered questions.
 `RESCOPED: yes` when your Scope differs from what the feature asked for.
 
 Every job also closes its feature: the pull request sets the feature file to `status: done` and adds
-a `## Factory` section. That is always in scope; don't list it as left out.
+a `## Factory` section (for a task file in `epic/`, `factory.py` does it when the job ends, with a comment
+under `## Comments`). That is always in scope; don't list it as left out.

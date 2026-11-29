@@ -1,6 +1,11 @@
 # Feature files: the factory's queue
 
-Every repo keeps its feature requests in one folder, one Markdown file per feature:
+A repo keeps its work in one of two layouts. **`epic/`** (portfolio-map's `portfolio/v2`, homelab-gitops ADR 0129):
+one task file per piece of work in its phase's folder, see [Tasks in epic/](#tasks-in-epic) at the end.
+**`docs/features/`** (`portfolio/v1`), the original queue, described first; the factory reads both until every repo
+has moved to `epic/` (portfolio-map's plan `epic-layout`, phase 6).
+
+Every repo on `docs/features/` keeps its feature requests in one folder, one Markdown file per feature:
 
 ```
 docs/
@@ -160,3 +165,63 @@ A plan's Progress table points at the feature files that deliver each step:
 
 A job works in one repo. When a feature needs changes in another repo, write a feature file there too
 and say in `## Notes` which feature it pairs with. Intake reports cross-repo needs it finds.
+
+## Tasks in epic/
+
+A repo whose `docs/project.yaml` says `schema: portfolio/v2` keeps its plan and its work in `epic/` at the repo root,
+in portfolio-map's `portfolio-epic/v1` format (its `docs/reference/epic-format.md` has every rule; the
+project-manager plugin writes and checks it):
+
+```
+epic/
+  EPIC.md                       the Epic: the repo, its goals, the generated Progress table
+  10-board/
+    PHASE.md                    a Phase: description, Done when, `agent:` for its tasks
+    003-board-columns.md        a Task: what the factory builds
+    assets/003-sketch.png       the task's images
+  backlog/
+    PHASE.md                    tasks with no phase yet
+    007-export-csv.md
+```
+
+The factory treats a task file as it treats a feature file, with these differences:
+
+| | `docs/features/` | `epic/` task file |
+|---|---|---|
+| Queued | `status: ready` | `status: todo` with `ready: true` (only the owner sets it), on the base branch |
+| Job, branch, worktree | `NNN-slug` from the file name | the same: the number is unique across the repo, so `/factory run 003` and `factory/003-*` don't change when a task moves to another phase |
+| Phase | `phase: <plan>/<n>` | the folder: `10-board/` is phase `10`, `backlog/` is the backlog. `phase:`, `plan:`, `subtasks:`, `id:` and `order:` are refused |
+| Priority | an integer, lower first | `highest`, `high`, `medium` (the default), `low`, `lowest`; the queue runs them in that order, then by number |
+| Coding tool | `agent:`, else `phases:` in docs/project.yaml, else the project's | `agent:`, else the phase's `PHASE.md` `agent:` (`factory.py agent-for` says `phase 10`), else the project's |
+| Sub-tasks | `subtasks:`, else the Done when bullets | the `- [ ]` checklist under `## Done when` (every item must be a checkbox); QA reports each one |
+| Images | `docs/features/assets/NNN-*` | `assets/NNN-*` in the task's phase folder |
+| Required for an unattended run | What, Why, Done when | the same, plus a `component:` from docs/project.yaml |
+| Closing | the builder sets `status: done` and writes `## Factory` | `factory.py` closes it in the job's branch (below); the builder leaves the file alone |
+
+**Closing a task.** When a job ends at the approver (`factory.py finish`, recommended or escalated), `factory.py`
+commits one change to the task file in the job's own branch, pushes it and only then marks the PR ready:
+
+- `status: done`, `ready: true` removed, `updated:` today;
+- the `## Done when` checks QA verified (`## Feature sub-tasks` in the last `qa.md`) ticked, `- [x]`;
+- one entry appended to `## Comments`, in the format's heading:
+
+  ```markdown
+  ### 2026-11-29 16:40 UTC · @SakharamS · factory · job 003-board-columns · round 2
+  Recommended for merge after round 2, tier standard: PR #12.
+  QA ticked 2 of 3 checks.
+
+  Built:
+  - …
+  ```
+
+  The login is whose account the job writes as (`FACTORY_COMMENT_LOGIN`, else gh's login, else EPIC.md's `owner`).
+  The body is the approver's `## Summary` (and `## For you` when it escalates), with `#` to `###` headings turned
+  into `####` and HTML removed, at most 8000 characters; the pre-push secret scan covers it;
+- EPIC.md's Progress row of the task's phase: only its Status cell, set from the files (portfolio-map's rule), so
+  `portfolio-map epic check` still finds the table current.
+
+A job that stops in `needs-human` because QA or the reviews used up its rounds gets an entry too (`· needs-human`
+after the round), without the status change. Each entry is written once: a heading with the same job, round and
+event already in the file means nothing is added, so running `finish` again changes nothing. The Jira sync posts
+each entry to the task's Sub-task once, after the owner merges the PR. Earlier entries are never edited. A
+rejected job's PR is closed, so it adds nothing.

@@ -70,7 +70,7 @@ dropped ids are recorded in the job's history (`memory.pruned` in `job.json`) an
 
 `factory.py prompt <job> intake` and `factory.py prompt <job> builder` add a **Before you start** block after the
 paths line, and write it to `<job folder>/checklist.md`. It lists, at most `memory.checklist_max` (8), the entries
-that match the feature, by plain matching, no embeddings:
+that match the feature (or the task file in `epic/`), by plain matching, no embeddings:
 
 - **component**: the feature's `component:` is in the entry's `components`;
 - **paths**: a path the feature or its spec names (a backticked path, `dir/file`, or `name.ext`) matches one of the

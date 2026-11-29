@@ -8,14 +8,16 @@ A repo needs three things, all committed on its base branch:
   checks.sh         the repo's checks: exit 0 only when a branch is fit to review
   config.json       optional: overrides of the plugin's defaults (below)
   lenses/           optional: extra checklist per reviewer, e.g. lenses/infra.md
-docs/features/      the queue (format in feature-format.md)
-docs/plans/         the repo's plans, one file each; README.md from templates/plans-README.md
+docs/features/      the queue (format in feature-format.md), or on portfolio/v2:
+epic/               the plan and the tasks (EPIC.md, NN-slug/PHASE.md, task files; feature-format.md, Tasks in epic/)
+docs/plans/         the repo's plans, one file each; README.md from templates/plans-README.md (not on epic/ repos)
 docs/memory/        the repo's memory (gotchas, co-changes, patterns), from templates/memory/; filled by each
                     job's insights step (format in memory-format.md)
 AGENTS.md           (or CLAUDE.md) how to set up a fresh checkout, run the app, run the tests
 ```
 
-`/factory init` writes `.factory/`, `docs/features/README.md` and `docs/plans/README.md` from the templates, fills
+`/factory init` writes `.factory/`, `docs/features/README.md` and `docs/plans/README.md` from the templates (a repo
+with `epic/EPIC.md` gets neither: its plan and tasks are in `epic/`), fills
 `checks.sh` from what the CI workflows run on pull requests (`factory.py init --propose-checks`, below), with
 AGENTS.md, the Makefile, `package.json` and `pyproject.toml` for the rest, asks you to confirm it, runs it on the
 base branch, and opens a PR.

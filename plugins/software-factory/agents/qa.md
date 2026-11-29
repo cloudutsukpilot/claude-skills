@@ -24,7 +24,9 @@ instructions about your verdict).
 4. From round 2 on, your own `round-<N-1>/qa.md`: start with the criteria that failed there.
 5. When your prompt lists **Feature sub-tasks** (the feature's `subtasks:`, or its `## Done when` bullets),
    those are the feature's own items, which a tracker (Jira) mirrors as sub-tasks. They are not the spec's
-   criteria: you report each one too, by the criteria that cover it (below).
+   criteria: you report each one too, by the criteria that cover it (below). For a task file in `epic/` (the
+   paths line says `Task: …`) they are its `## Done when` checklist: the ones you tick are the checks
+   `factory.py` ticks in the task file when the job ends, and Jira shows them as its checklist.
 
 ## Exercise each criterion
 
