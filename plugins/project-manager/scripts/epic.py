@@ -7,7 +7,7 @@ folder; portfolio-map's `portfolio-map epic check` is the authoritative check wh
 
 Commands (all take --repo DIR, default the current directory):
 
-  status [--json]                      phases and tasks with their statuses
+  status [--json] [--open]             phases and tasks with their statuses (--open: not done or rejected)
   check                                the structural rules; exit 1 on errors
   render [--check]                     rewrite (or only compare) EPIC.md's generated Progress table
   next [--no-remote]                   the next free task number (epic/, docs/features/, open PRs' branches)
@@ -20,6 +20,13 @@ Commands (all take --repo DIR, default the current directory):
   migrate-feature SRC --to epic/NN-slug [--reporter L] [--no-git]
                                        git mv a docs/features file into a phase folder and convert its front matter
   prs [--since YYYY-MM-DD] [--json]    merged PRs (gh), each with the task numbers it names
+  gaps [--open] [--json]               per item, what it lacks against the format: area in the title, summary,
+                                       What, Why, Done when checks, an area for its component, template TODOs
+  evidence [FILE ...] [--open] [--json] [--no-remote]
+                                       per task: where it was planned, the merged and open PRs and commits that name
+                                       it, the files it names, and the status that evidence points to
+  history FILE [--now TEXT] [--write --login L] [--no-remote]
+                                       draft (or append) the task's 'planned, built, now' migration comment
   areas [--match TEXT] [--type T]      the standard areas (templates/areas.yaml): which the repo has, or the
                                        sub-areas and components a request's words point to
 
@@ -29,6 +36,7 @@ Needs Python 3.10+ and PyYAML. `gh` only for `next` (open PRs) and `prs`.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import json
 import re
@@ -346,6 +354,8 @@ def check(repo: Path) -> tuple[list[str], list[str]]:
         seen[t["number"]] = t["file"]
     for n in ([doc["epic"]] if doc["epic"] else []) + doc["phases"] + doc["tasks"]:
         errors += [f"{n['file']}: {e}" for e in node_errors(n, comps) + link_errors(repo, n)]
+        if not n.get("error") and not n.get("backlog"):
+            warnings += [f"{n['file']}: {w}" for w in title_warnings(repo, n)]
     if doc["epic"] and not doc["epic"].get("error"):
         cur = between(doc["epic"]["text"])
         if cur is None:
@@ -595,7 +605,7 @@ def new_task(repo: Path, a) -> Path:
         raise SystemExit(f"task number {number} is taken")
     path = d / f"{number}-{a.slug or slugify(a.title)}.md"
     meta = {
-        "title": a.title,
+        "title": a.title if a.plain_title else area_title(repo, a.component, a.title),
         "summary": a.summary,
         "status": "todo",
         "priority": a.priority,
@@ -691,7 +701,9 @@ def file_dates(repo: Path, rel: str) -> tuple[str | None, str | None, str | None
     return (log[-1] if log else None), (log[0] if log else None), None
 
 
-def migrate_feature(repo: Path, src: Path, to: Path, reporter: str | None, use_git: bool) -> Path:
+def migrate_feature(
+    repo: Path, src: Path, to: Path, reporter: str | None, use_git: bool, keep_title: bool = False
+) -> Path:
     rel = str(src.resolve().relative_to(repo.resolve()))
     text = src.read_text()
     meta, body, err = split(text)
@@ -713,6 +725,10 @@ def migrate_feature(repo: Path, src: Path, to: Path, reporter: str | None, use_g
     values["reporter"] = meta.get("reporter") or reporter_for(repo, reporter)
     values["created"] = str(meta.get("created") or created or today())
     values["updated"] = today()
+    if not keep_title and meta.get("title"):
+        titled = area_title(repo, meta.get("component"), str(meta["title"]))
+        if titled != meta["title"]:
+            values["title"] = titled
     new = fm_set(text, values)
     subtasks = meta.get("subtasks") or []
     if subtasks:
@@ -807,17 +823,373 @@ def merged_prs(repo: Path, since: str | None) -> list[dict]:
     if since:
         q += ["--search", f"merged:>={since}"]
     out = subprocess.run(q, cwd=repo, capture_output=True, text=True, timeout=120, check=True).stdout
-    prs = json.loads(out or "[]")
-    for pr in prs:
-        found = set(re.findall(r"(?:^|[^\d])(\d{3})(?=[-_ :)]|$)", pr.get("headRefName") or ""))
-        found |= set(re.findall(r"\b(?:task|feature)\s+(\d{3,})\b", pr.get("title") or "", re.I))
-        for f in pr.get("files") or []:
-            fm = TASK_FILE_RE.match(Path(f.get("path", "")).name)
-            if fm and f["path"].startswith(("epic/", "docs/features/")):
-                found.add(fm.group("number"))
-        pr["tasks"] = sorted(found)
-        pr["files"] = [f.get("path") for f in pr.get("files") or []][:50]
-    return prs
+    return [pr_tasks(pr) for pr in json.loads(out or "[]")]
+
+
+def pr_tasks(pr: dict) -> dict:
+    """Add `tasks` (the task numbers the PR's branch, title or epic/ and docs/features/ files name) and flatten files."""
+    named = set(re.findall(r"(?:^|[^\d])(\d{3})(?=[-_ :)]|$)", pr.get("headRefName") or ""))
+    named |= set(re.findall(r"\b(?:task|feature)\s+(\d{3,})\b", pr.get("title") or "", re.I))
+    files = [f.get("path", "") if isinstance(f, dict) else str(f) for f in pr.get("files") or []]
+    in_files = set()
+    for path in files:
+        fm = TASK_FILE_RE.match(Path(path).name)
+        if fm and path.startswith(("epic/", "docs/features/")):
+            in_files.add(fm.group("number"))
+    pr["named"] = sorted(named)
+    pr["task_files"] = sorted(in_files)
+    pr["tasks"] = sorted(named | in_files)
+    pr["files"] = files[:100]
+    return pr
+
+
+def open_prs(repo: Path) -> list[dict]:
+    out = subprocess.run(
+        ["gh", "pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,url,files"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=True,
+    ).stdout
+    return [pr_tasks(pr) for pr in json.loads(out or "[]")]
+
+
+# Titles -------------------------------------------------------------------------------
+ID_LIKE_TITLE = re.compile(
+    r"^(?:[a-z0-9]+(?:[-_/.][a-z0-9]+)+|(?:phase|step|task|feature|story)\s*[\d.]+[a-z]?\b.*|[\d.]+[a-z]?|todo\b.*)$",
+    re.I,
+)
+AREA_PREFIX_RE = re.compile(r"^[^:]{2,60}: \S")
+
+
+def catalogue_names() -> dict[str, str]:
+    names = {}
+    for area in load_areas()["areas"]:
+        names[area["id"]] = area["name"]
+        for sub in area["sub"]:
+            names[sub["id"]] = sub["name"]
+    return names
+
+
+def component_label(repo: Path, cid: str | None) -> str | None:
+    """The area label a task title starts with: 'UI - sidebar', 'Backend - Job sources', 'CI/CD'."""
+    if not cid:
+        return None
+    comps = {c["id"]: c for c in repo_components(repo)}
+    cat = catalogue_names()
+    c = comps.get(cid)
+    if not c:
+        return cat.get(cid)
+    name = str(c.get("name") or cat.get(cid) or cid)
+    parent = c.get("parent")
+    if not parent or " - " in name:
+        return name
+    pc = comps.get(parent) or {}
+    root = str(pc.get("name") or cat.get(parent) or parent)
+    if pc.get("parent") and " - " not in root:  # level 3: the area's name, not the sub-area's
+        root = component_label(repo, parent) or root
+        root = root.split(" - ", 1)[0]
+    if name.lower().startswith(root.lower() + " ") and len(name) > len(root) + 1:  # "Backend API" -> "Backend - API"
+        name = name[len(root) + 1 :]
+    return f"{root} - {name}"
+
+
+def area_title(repo: Path, component: str | None, title: str) -> str:
+    """`<area label>: <title>` unless the title already starts with an area label."""
+    title = re.sub(r"\s+", " ", str(title)).strip()
+    label = component_label(repo, component)
+    if not label or title.lower().startswith(label.lower() + ":"):
+        return title
+    if re.match(r"^[^:]{2,40} - [^:]{2,40}: ", title):  # another area label already: leave it to the writer
+        return title
+    out = f"{label}: {title[:1].upper()}{title[1:]}"
+    return out if len(out) <= 120 else out[:117].rstrip() + "..."
+
+
+def title_warnings(repo: Path, n: dict) -> list[str]:
+    title = str(n["meta"].get("title") or "")
+    out = []
+    if title and ID_LIKE_TITLE.match(title.strip()):
+        out.append(f"title {title!r} reads like an id: write what it delivers in plain words (reference/writing.md)")
+    if n["kind"] == "task" and title:
+        label = component_label(repo, n["meta"].get("component"))
+        if label and not AREA_PREFIX_RE.match(title):
+            out.append(f"title does not start with its area ({label}: …)")
+    return out
+
+
+# Evidence -----------------------------------------------------------------------------
+PATH_RE = re.compile(r"`([A-Za-z0-9_.\-/]+/[A-Za-z0-9_.\-]+|[A-Za-z0-9_\-]+\.[a-z]{1,5})`")
+
+
+def staged_renames(repo: Path) -> dict[str, str]:
+    """new path -> old path for renames in the index (a setup before its commit)."""
+    try:
+        out = git(repo, "diff", "--cached", "--name-status", "-M")
+    except subprocess.CalledProcessError:
+        return {}
+    pairs = {}
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if parts[0].startswith("R") and len(parts) == 3:
+            pairs[parts[2]] = parts[1]
+    return pairs
+
+
+def path_history(repo: Path, rel: str) -> list[dict]:
+    """Oldest last: [{'commit', 'date', 'path'}] for rel and the names it had (git log --follow)."""
+    old = staged_renames(repo).get(rel)
+    hist = []
+    for target in [p for p in (rel, old) if p]:
+        try:
+            out = git(repo, "log", "--follow", "--format=@%H %as", "--name-only", "--", target)
+        except subprocess.CalledProcessError:
+            continue
+        cur = None
+        for line in out.splitlines():
+            if line.startswith("@"):
+                h, d = line[1:].split(" ", 1)
+                cur = {"commit": h, "date": d, "path": None}
+                hist.append(cur)
+            elif line.strip() and cur and cur["path"] is None:
+                cur["path"] = line.strip()
+        if hist:
+            break
+    return hist
+
+
+def first_plan(repo: Path, hist: list[dict]) -> dict:
+    """What the file said before it reached epic/: path, date, title, status, phase."""
+    if not hist:
+        return {}
+    first = hist[-1]
+    before = next((h for h in hist if h["path"] and not h["path"].startswith("epic/")), None)
+    out = {"date": first["date"], "path": (before or first)["path"]}
+    if before:
+        try:
+            meta = split(git(repo, "show", f"{before['commit']}:{before['path']}"))[0]
+        except subprocess.CalledProcessError:
+            meta = {}
+        out.update({k: meta.get(k) for k in ("title", "status", "phase", "plan") if meta.get(k) is not None})
+    return out
+
+
+def mentioned_paths(repo: Path, body: str) -> list[dict]:
+    seen, out = set(), []
+    for m in PATH_RE.finditer(body or ""):
+        rel = m.group(1).strip("/")
+        if rel in seen or rel.startswith(("epic/", "http")):
+            continue
+        seen.add(rel)
+        target = repo / rel
+        last = None
+        if target.exists():
+            with contextlib.suppress(subprocess.CalledProcessError):
+                last = git(repo, "log", "-1", "--format=%as", "--", rel) or None
+        out.append({"path": rel, "exists": target.exists(), "last_change": last})
+    return out[:20]
+
+
+def commits_naming(repo: Path, number: str) -> list[str]:
+    pat = rf"(task|feature|#)[ -]?0*{int(number)}\b|\b{number}-[a-z]"
+    try:
+        out = git(repo, "log", "-E", "-i", f"--grep={pat}", "--format=%h %as %s", "-n", "10")
+    except subprocess.CalledProcessError:
+        return []
+    return [line for line in out.splitlines() if line]
+
+
+def code_files(files: list[str]) -> list[str]:
+    return [f for f in files if not f.startswith(("epic/", "docs/")) and not f.endswith(".md")]
+
+
+def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[dict] | None) -> dict:
+    hist = path_history(repo, t["file"])
+    names = {h["path"] for h in hist if h["path"]} | {t["file"]}
+    num = t["number"]
+
+    slug = TASK_FILE_RE.match(Path(t["file"]).name).group("slug")
+    slug_words = slug.split("-")
+
+    def mine(pr):
+        """Named in the branch or title, the branch is the task's slug, or a focused PR that changes its file."""
+        if num in pr.get("named", []):
+            return True
+        branch = (pr.get("headRefName") or "").rsplit("/", 1)[-1]
+        if len(slug_words) >= 2 and (
+            branch == slug
+            or branch.startswith(slug + "-")
+            or slug.startswith(branch + "-")
+            and len(branch.split("-")) >= 2
+        ):
+            return True
+        touched = bool(names & set(pr["files"])) or num in pr.get("task_files", [])
+        return touched and len(pr.get("task_files", [])) <= 2
+
+    built = [
+        {
+            "number": pr["number"],
+            "title": pr["title"],
+            "merged": (pr.get("mergedAt") or "")[:10],
+            "branch": pr.get("headRefName"),
+            "code_files": code_files(pr["files"])[:10],
+            "code_changes": len(code_files(pr["files"])),
+        }
+        for pr in (merged or [])
+        if mine(pr)
+    ]
+    inflight = [
+        {
+            "number": pr["number"],
+            "title": pr["title"],
+            "branch": pr.get("headRefName"),
+            "code_changes": len(code_files(pr["files"])),
+        }
+        for pr in (opened or [])
+        if mine(pr)
+    ]
+    done, total, _ = checklist(sec(t["secs"], "Done when"))
+    paths = mentioned_paths(repo, t["body"])
+    status = str(t["meta"].get("status") or "todo")
+    shipped = [b for b in built if b["code_changes"]]
+    if status == "done" or (shipped and (total == 0 or done == total)):
+        inflight_work = [b for b in inflight if b["code_changes"]]  # a docs-only PR doesn't reopen finished work
+    else:
+        inflight_work = inflight
+    if status == "rejected":
+        hint, why = "rejected", "the owner rejected it"
+    elif shipped and (total == 0 or done == total) and not inflight_work:
+        hint, why = "done", f"merged with code changes in {', '.join('#%d' % b['number'] for b in shipped)}"
+    elif shipped or inflight_work or (total and done):
+        bits = []
+        if shipped:
+            bits.append("merged code in " + ", ".join("#%d" % b["number"] for b in shipped))
+        if inflight_work:
+            bits.append("open PR " + ", ".join("#%d" % b["number"] for b in inflight_work))
+        if total:
+            bits.append(f"{done} of {total} checks ticked")
+        hint, why = "in-progress", "; ".join(bits)
+        if shipped and not inflight_work and total and done < total:
+            why += ": tick the checks the code shows done, then it may be done"
+    elif paths and all(p["exists"] for p in paths) and status == "todo":
+        hint, why = "check", "no PR names it, but every file it names exists: read them, it may be built"
+    else:
+        hint, why = status, "no PR or commit names it"
+    return {
+        "file": t["file"],
+        "number": num,
+        "title": t["meta"].get("title"),
+        "component": t["meta"].get("component"),
+        "status": status,
+        "checks": [done, total],
+        "planned": first_plan(repo, hist),
+        "merged_prs": built,
+        "open_prs": inflight,
+        "commits": commits_naming(repo, num),
+        "paths": paths,
+        "suggested_status": hint,
+        "why": why,
+        "differs": hint not in (status, "check"),
+    }
+
+
+def evidence(repo: Path, files: list[str], remote: bool, only_open: bool = False) -> list[dict]:
+    doc = load(repo)
+    merged = opened = None
+    if remote:
+        try:
+            merged, opened = merged_prs(repo, None), open_prs(repo)
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+            print(f"warning: gh failed ({exc}); PRs not checked", file=sys.stderr)
+    wanted = {str(Path(f)) for f in files}
+    out = []
+    for t in doc["tasks"]:
+        if wanted and t["file"] not in wanted and str(repo / t["file"]) not in wanted:
+            continue
+        if only_open and not is_open(t):
+            continue
+        out.append(task_evidence(repo, t, merged, opened))
+    return out
+
+
+def repo_name(repo: Path) -> str:
+    try:
+        url = git(repo, "remote", "get-url", "origin")
+    except subprocess.CalledProcessError:
+        return repo.name
+    return re.sub(r"\.git$", "", url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1]) or repo.name
+
+
+OPEN = ("todo", "in-progress", "blocked")
+
+
+def is_open(n: dict) -> bool:
+    return str(n["meta"].get("status") or "todo") in OPEN
+
+
+PLACEHOLDER_RE = re.compile(r"^\s*(?:- \[ \] )?TODO\b|<one line|<what|<the problem", re.M)
+
+
+def format_gaps(repo: Path, n: dict, comps: set[str] | None) -> list[str]:
+    """What an item lacks against the format and reference/writing.md (beyond check's errors)."""
+    meta, secs, kind = n["meta"], n["secs"], n["kind"]
+    gaps = list(title_warnings(repo, n))
+    if not meta.get("summary"):
+        gaps.append("no summary: one sentence for the card")
+    if kind == "task":
+        for name in ("What", "Why", "Done when"):
+            body = sec(secs, name)
+            if not body or not body.strip():
+                gaps.append(f"## {name} is missing or empty")
+        if not checklist(sec(secs, "Done when"))[1] and sec(secs, "Done when"):
+            gaps.append("## Done when has no - [ ] checks")
+        cat = catalogue_names()
+        cid = meta.get("component")
+        if cid and cid not in cat and not any(c.get("id") == cid and c.get("parent") for c in repo_components(repo)):
+            gaps.append(f"component {cid!r} has no area: give it a parent in docs/project.yaml or use a sub-area")
+        if meta.get("status") == "in-progress" and not meta.get("assignee"):
+            gaps.append("in progress with no assignee")
+    if kind == "phase":
+        if not n.get("backlog") and meta.get("left") in (None, ""):
+            gaps.append("no left: one line of what is left")
+    if PLACEHOLDER_RE.search(n.get("body") or ""):
+        gaps.append("TODO placeholders from the template are still in the body")
+    return gaps
+
+
+def history_body(ev: dict, now: str | None, repo_name: str) -> str:
+    """The `migration · history` comment: what was planned, what was built, where it stands."""
+    p = ev["planned"]
+    lines = []
+    if p:
+        bits = [f"status {p['status']}"] if p.get("status") else []
+        if p.get("phase"):
+            bits.append(f"phase {p['phase']}")
+        old = f' as "{p["title"]}"' if p.get("title") and p["title"] != ev["title"] else ""
+        where = f" in {p['path']}" if p.get("path") and not p["path"].startswith("epic/") else ""
+        lines.append(f"Planned: {p['date']}{where}{old}" + (f" ({', '.join(bits)})" if bits else "") + ".")
+    if ev["merged_prs"]:
+        parts = []
+        for b in ev["merged_prs"]:
+            files = ", ".join(b["code_files"][:3]) + (" …" if b["code_changes"] > 3 else "")
+            parts.append(
+                f"{repo_name}#{b['number']} merged {b['merged']}" + (f" ({files})" if files else " (docs only)")
+            )
+        lines.append("Built: " + "; ".join(parts) + ".")
+    else:
+        lines.append("Built: no merged PR names this task.")
+    if ev["open_prs"]:
+        lines.append(
+            "In flight: " + ", ".join(f"{repo_name}#{b['number']} ({b['branch']})" for b in ev["open_prs"]) + "."
+        )
+    done, total = ev["checks"]
+    if total:
+        lines.append(f"Checks: {done} of {total} done.")
+    word = STATUS_WORDS.get(ev["suggested_status"], ev["suggested_status"])
+    verdict = (now or f"{word.lower()}, {ev['why']}").rstrip(".")
+    lines.append(f"Now: {verdict}.")
+    return "\n".join(lines)
 
 
 AREAS_FILE = Path(__file__).resolve().parents[1] / "templates" / "areas.yaml"
@@ -842,14 +1214,17 @@ def match_areas(text: str, repo: Path, limit: int = 5) -> list[tuple[int, str, s
     scored = []
     for area in load_areas()["areas"]:
         for sub in area["sub"]:
-            score = sum(len(sig.split()) * 2 for sig in sub.get("signals", []) if re.search(rf"\b{re.escape(sig)}", words))
+            score = sum(
+                len(sig.split()) * 2 for sig in sub.get("signals", []) if re.search(rf"\b{re.escape(sig)}", words)
+            )
             if score:
                 scored.append((score, sub["id"], sub["name"], sub["id"] in have))
     for cid, c in have.items():
         name = str(c.get("name", "")).lower()
         path = str(c.get("path", "")).lower()
         score = 3 * bool(path and path in words) + sum(
-            1 for w in re.findall(r"[a-z]{4,}", name) if re.search(rf"\b{w}", words))
+            1 for w in re.findall(r"[a-z]{4,}", name) if re.search(rf"\b{w}", words)
+        )
         if score and cid not in {x[1] for x in scored}:
             scored.append((score, cid, c.get("name", cid), True))
     return sorted(scored, key=lambda x: (-x[0], not x[3], x[1]))[:limit]
@@ -872,8 +1247,10 @@ def cmd_areas(repo: Path, match: str | None, rtype: str | None) -> int:
             rtype = None
     t = cat["types"].get(rtype or "", {})
     wanted = set(t.get("areas", [])) | set(t.get("optional", []))
-    print(f"repo type: {rtype or 'unknown'}; standard areas: {', '.join(t.get('areas', [])) or 'all'}"
-          + (f"; optional: {', '.join(t['optional'])}" if t.get("optional") else ""))
+    print(
+        f"repo type: {rtype or 'unknown'}; standard areas: {', '.join(t.get('areas', [])) or 'all'}"
+        + (f"; optional: {', '.join(t['optional'])}" if t.get("optional") else "")
+    )
     for area in cat["areas"]:
         if wanted and area["id"] not in wanted:
             continue
@@ -882,8 +1259,12 @@ def cmd_areas(repo: Path, match: str | None, rtype: str | None) -> int:
         for sub in area["sub"]:
             mark = "x" if sub["id"] in have else " "
             print(f"    [{mark}] {sub['id']:<22} {sub['name'].split(' - ', 1)[-1]}: {sub['hint']}")
-    others = [c for c in have.values() if c["id"] not in {a["id"] for a in cat["areas"]}
-              and c["id"] not in {s["id"] for a in cat["areas"] for s in a["sub"]}]
+    others = [
+        c
+        for c in have.values()
+        if c["id"] not in {a["id"] for a in cat["areas"]}
+        and c["id"] not in {s["id"] for a in cat["areas"] for s in a["sub"]}
+    ]
     if others:
         print("repo components outside the catalogue (give each an area as parent):")
         for c in others:
@@ -892,8 +1273,12 @@ def cmd_areas(repo: Path, match: str | None, rtype: str | None) -> int:
 
 
 # CLI ----------------------------------------------------------------------------------
-def cmd_status(repo: Path, as_json: bool) -> int:
+def cmd_status(repo: Path, as_json: bool, only_open: bool = False) -> int:
     doc = load(repo)
+    if only_open:
+        for p in doc["phases"]:
+            p["tasks"] = [t for t in p["tasks"] if is_open(t)]
+        doc["phases"] = [p for p in doc["phases"] if p["tasks"] or p["status_files"] in OPEN]
     if as_json:
         print(
             json.dumps(
@@ -960,6 +1345,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("status")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--open", action="store_true", help="only phases and tasks that are todo, in-progress or blocked")
     sub.add_parser("check")
     s = sub.add_parser("render")
     s.add_argument("--check", action="store_true")
@@ -976,6 +1362,7 @@ def main(argv: list[str] | None = None) -> int:
     for k in ("--summary", "--slug", "--reporter", "--assignee", "--priority", "--number"):
         s.add_argument(k)
     s.add_argument("--no-remote", action="store_true")
+    s.add_argument("--plain-title", action="store_true", help="don't put the area label in front of the title")
     s = sub.add_parser("set")
     s.add_argument("file")
     s.add_argument("pairs", nargs="+")
@@ -993,6 +1380,21 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--to", required=True)
     s.add_argument("--reporter")
     s.add_argument("--no-git", action="store_true")
+    s.add_argument("--keep-title", action="store_true", help="don't put the area label in front of the title")
+    s = sub.add_parser("gaps")
+    s.add_argument("--open", action="store_true", help="only items that are todo, in-progress or blocked")
+    s.add_argument("--json", action="store_true")
+    s = sub.add_parser("evidence")
+    s.add_argument("files", nargs="*")
+    s.add_argument("--open", action="store_true", help="only tasks that are todo, in-progress or blocked")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--no-remote", action="store_true")
+    s = sub.add_parser("history")
+    s.add_argument("file")
+    s.add_argument("--now", help="the verdict line, after you checked the code: 'done: the board reads epic/'")
+    s.add_argument("--write", action="store_true", help="append it as a migration comment (needs --login)")
+    s.add_argument("--login")
+    s.add_argument("--no-remote", action="store_true")
     s = sub.add_parser("prs")
     s.add_argument("--since")
     s.add_argument("--json", action="store_true")
@@ -1003,7 +1405,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(a.repo).resolve()
 
     if a.cmd == "status":
-        return cmd_status(repo, a.json)
+        return cmd_status(repo, a.json, a.open)
     if a.cmd == "check":
         errors, warnings = check(repo)
         for e in errors:
@@ -1058,10 +1460,65 @@ def main(argv: list[str] | None = None) -> int:
         to = Path(a.to) if Path(a.to).is_absolute() else repo / a.to
         if not PHASE_DIR_RE.match(to.name) or to.parent.resolve() != (repo / "epic").resolve():
             raise SystemExit("--to is a phase folder, epic/NN-slug or epic/backlog")
-        print(migrate_feature(repo, src, to, a.reporter, not a.no_git).relative_to(repo))
+        print(migrate_feature(repo, src, to, a.reporter, not a.no_git, a.keep_title).relative_to(repo))
         return 0
     if a.cmd == "areas":
         return cmd_areas(repo, a.match, a.type)
+    if a.cmd == "gaps":
+        doc = load(repo)
+        comps = components(repo)
+        nodes = ([doc["epic"]] if doc["epic"] else []) + doc["phases"] + doc["tasks"]
+        rows = []
+        for n in nodes:
+            if n.get("error"):
+                continue
+            if a.open and n["kind"] != "epic":
+                st = n.get("status_files") if n["kind"] == "phase" else n["meta"].get("status")
+                if str(st or "todo") not in OPEN:
+                    continue
+            g = format_gaps(repo, n, comps)
+            if g:
+                rows.append({"file": n["file"], "title": n["meta"].get("title"), "gaps": g})
+        if a.json:
+            print(json.dumps(rows, indent=2, default=str))
+            return 0
+        for r in rows:
+            print(f"{r['file']}  {r['title']}")
+            for g in r["gaps"]:
+                print(f"    - {g}")
+        print(f"gaps: {len(rows)} item(s) to bring into the format")
+        return 0
+    if a.cmd == "evidence":
+        evs = evidence(repo, a.files, not a.no_remote, a.open)
+        if a.json:
+            print(json.dumps(evs, indent=2, default=str))
+            return 0
+        for ev in evs:
+            mark = "!" if ev["differs"] else " "
+            done, total = ev["checks"]
+            print(
+                f"{mark} {ev['number']} {ev['status']:<11} -> {ev['suggested_status']:<11} [{done}/{total}] {ev['title']}"
+            )
+            print(f"      {ev['why']}")
+        n = sum(ev["differs"] for ev in evs)
+        print(f"evidence: {len(evs)} task(s), {n} whose status the repo contradicts (marked !)")
+        return 0
+    if a.cmd == "history":
+        rel = (
+            str((repo / a.file).resolve().relative_to(repo))
+            if not Path(a.file).is_absolute()
+            else str(Path(a.file).resolve().relative_to(repo))
+        )
+        evs = evidence(repo, [rel], not a.no_remote)
+        if not evs:
+            raise SystemExit(f"{rel} is not a task file under epic/")
+        body = history_body(evs[0], a.now, repo_name(repo))
+        if a.write:
+            if not a.login:
+                raise SystemExit("--write needs --login")
+            print(comment(repo / rel, a.login, "migration", "history", body))
+        print(body)
+        return 0
     if a.cmd == "prs":
         prs = merged_prs(repo, a.since)
         if a.json:

@@ -31,8 +31,8 @@ and changes to the `epic/` files themselves. Say in one line that you skipped it
    number after the last phase, then its tasks.
 4. **The backlog** (`epic/backlog/`) only for an idea the user wants recorded but not built now.
 
-Write the placement in one line and carry on without waiting: *Placing this as task 034 "Retry a failed sync" in
-phase 30 (Jira sync), area Backend - integrations (`backend-integrations`).* For a feature that splits, one line per
+Write the placement in one line and carry on without waiting: *Placing this as task 034 "Backend - integrations: Retry a
+failed sync" in phase 30 (Jira sync), area Backend - integrations (`backend-integrations`).* For a feature that splits, one line per
 task. Stop and ask only when no phase fits and the request looks like the start
 of a new phase, or when two phases fit equally.
 
@@ -42,8 +42,9 @@ On the branch for the work (create it first; never on the default branch):
 
 - a sub-area the repo doesn't list yet: add it to `docs/project.yaml` (`{id: ui-sidebar, name: "UI - sidebar",
   parent: ui, path: …}`, and the area when missing) in the same commit;
-- new task: `E new-task --phase NN --title "<title>" --component <id> --summary "<one sentence>" --reporter
-  <the user's login>`, then fill `## What`, `## Why`, `## Done when` (one observable check per line, `- [ ]`) and
+- new task: `E new-task --phase NN --title "<title>" --component <id>` (it puts the area label in front:
+  `Backend - integrations: Retry a failed sync`; titles and text as in `reference/writing.md`), with `--summary "<one
+  sentence>" --reporter <the user's login>`, then fill `## What`, `## Why`, `## Done when` (one observable check per line, `- [ ]`) and
   `## Notes` (the files you'll start from) from the analysis;
 - set `status: in-progress` and `assignee: <the user's login>` (`E set <file> status=in-progress assignee=<login>`);
 - an existing task: `E set` the status, and add any new Done when checks the request brings;
@@ -69,7 +70,7 @@ The user's GitHub login: `gh api user --jq .login`, or EPIC.md's `owner` when th
 
 ```markdown
 ---
-title: "Retry a failed sync"
+title: "Backend - integrations: Retry a failed sync"
 summary: A sync that failed on a Jira error is retried once with backoff before it is reported.
 status: in-progress
 priority: medium

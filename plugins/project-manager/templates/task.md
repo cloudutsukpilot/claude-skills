@@ -1,5 +1,5 @@
 ---
-title: "<one line, at most 120 characters>"
+title: "<area label>: <what it delivers, in plain words> (reference/writing.md)"
 summary: <one sentence: what it is, for a card>
 status: todo
 priority: medium
