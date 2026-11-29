@@ -22,6 +22,9 @@ it; `place` writes new tasks this way.
 - An old title that already says it well keeps its words; only the area label goes in front. Rewrite it when it is an
   id, a slug, a file name, a step number, or only makes sense next to the old plan.
 - `epic.py check` warns on a title that reads like an id and on a task title without its area label.
+- A phase title never carries a number: the Progress table shows the phase's ordinal (1, 2, 3 …) in its own `#`
+  column and links the title alone, and the folder number (`30-jira-sync`) is only a sort key with gaps. In prose,
+  name a phase by its title, or by its folder when a command needs it (`--phase 30`).
 
 ## Summary
 

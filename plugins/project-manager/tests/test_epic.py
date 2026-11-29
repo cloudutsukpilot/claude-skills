@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -143,7 +144,11 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         text = (self.repo / "epic" / "EPIC.md").read_text()
         # all tasks done -> the phase shows Done, with its PRs
-        self.assertIn("| [00. Foundations](00-foundations/PHASE.md) | Done | demo#1 | — |", text)
+        self.assertIn(
+            "| # | Phase | Status | PRs | What is left |\n|---|---|---|---|---|\n"
+            "| 1 | [Foundations](00-foundations/PHASE.md) | Done | demo#1 | — |\n",
+            text,
+        )
         self.assertEqual(run(*self.r, "render", "--check")[0], 0)
 
     def test_new_task_numbers_and_backlog(self):
@@ -556,6 +561,320 @@ class EpicTest(unittest.TestCase):
         self.assertIn("README.md", rep["links_fixed"])
         code, out = run(*self.r, "adr", "check")
         self.assertEqual(code, 0, out)
+
+    # Part A: phase ordinals ---------------------------------------------------------------
+    def add_phase(self, d: str, title: str, tasks: dict[str, str] | None = None):
+        (self.repo / "epic" / d).mkdir()
+        (self.repo / "epic" / d / "PHASE.md").write_text(
+            PHASE.replace("Foundations", title).replace("prs: [demo#1]\n", "")
+        )
+        for name, text in (tasks or {}).items():
+            (self.repo / "epic" / d / name).write_text(text)
+
+    def test_ordinals_skip_backlog_and_gaps(self):
+        self.add_phase("15-inserted", "Inserted later")
+        self.add_phase("20-later", "Later | with a pipe")
+        run(*self.r, "new-task", "--phase", "backlog", "--title", "Someday", "--component", "ui", "--no-remote")
+        self.assertEqual(run(*self.r, "render")[0], 0)
+        table = epic.between((self.repo / "epic" / "EPIC.md").read_text())
+        self.assertEqual(
+            table,
+            "<!-- epic:progress begin -->\n| # | Phase | Status | PRs | What is left |\n|---|---|---|---|---|\n"
+            "| 1 | [Foundations](00-foundations/PHASE.md) | Done | demo#1 | — |\n"
+            "| 2 | [Inserted later](15-inserted/PHASE.md) | To do | — | — |\n"
+            "| 3 | [Later \\| with a pipe](20-later/PHASE.md) | To do | — | — |\n<!-- epic:progress end -->",
+        )
+        self.assertNotIn("backlog", table)
+        self.assertEqual(run(*self.r, "check")[0], 0)
+        out = run(*self.r, "status")[1]
+        self.assertRegex(out, r"PHASE\s+2 \(15\)\s+To do\s+Inserted later")
+        self.assertRegex(out, r"PHASE\s+backlog")
+        import json
+
+        phases = json.loads(run(*self.r, "status", "--json")[1])["phases"]
+        self.assertEqual([p["ordinal"] for p in phases], [1, 2, 3, None])
+
+    def test_legacy_table_accepted_and_stale_either_format(self):
+        self.add_phase("10-next", "Next")
+        phases = epic.load(self.repo)["phases"]
+        legacy = epic.progress(phases, legacy=True)
+        self.assertIn("| Phase | Status | PRs | What is left |\n|---|---|---|---|\n", legacy)
+        self.assertIn("| [10. Next](10-next/PHASE.md) | To do | — | — |", legacy)
+        epic_md = self.repo / "epic" / "EPIC.md"
+        epic_md.write_text(EPIC.replace("## Progress\n", "## Progress\n\n" + legacy + "\n"))
+        code, out = run(*self.r, "check")
+        self.assertEqual(code, 0, out)  # legacy accept
+        self.assertEqual(run(*self.r, "render", "--check")[0], 0)
+        # stale in the legacy format
+        (self.repo / "epic" / "10-next" / "PHASE.md").write_text(PHASE.replace("Foundations", "Renamed"))
+        self.assertIn("Progress is stale", run(*self.r, "check")[1])
+        self.assertEqual(run(*self.r, "render", "--check")[0], 1)
+        # render writes the new format; then stale in the new format
+        run(*self.r, "render")
+        self.assertIn("| 2 | [Renamed](10-next/PHASE.md) |", epic_md.read_text())
+        self.assertEqual(run(*self.r, "check")[0], 0)
+        (self.repo / "epic" / "10-next" / "PHASE.md").write_text(PHASE.replace("Foundations", "Again"))
+        self.assertIn("Progress is stale", run(*self.r, "check")[1])
+        self.assertEqual(run(*self.r, "render", "--check")[0], 1)
+
+    # Part B --------------------------------------------------------------------------------
+    def test_b01_set_refuses_a_pair_without_equals(self):
+        f = self.repo / "epic" / "00-foundations" / "001-api-skeleton.md"
+        before = f.read_text()
+        code, out = run(*self.r, "set", "epic/00-foundations/001-api-skeleton.md", "status", "todo")
+        self.assertEqual(code, 1)
+        self.assertIn("'status' is not key=value", out)
+        self.assertEqual(f.read_text(), before)
+        self.assertEqual(run(*self.r, "set", "epic/00-foundations/001-api-skeleton.md", "labels=")[0], 0)
+
+    def test_b02_move_only_makes_the_phase_folder(self):
+        self.git("init", "-q")
+        (self.repo / "docs" / "features").mkdir()
+        (self.repo / "docs" / "features" / "006-x.md").write_text(V1_FEATURE)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")
+        code, out = run(*self.r, "migrate-feature", "docs/features/006-x.md", "--to", "epic/20-later", "--move-only")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.repo / "epic" / "20-later" / "006-x.md").is_file())
+        self.assertFalse((self.repo / "epic" / "20-later" / "PHASE.md").exists())
+        self.assertIn("R  docs/features/006-x.md -> epic/20-later/006-x.md", self.git("status", "--short"))
+        # converting still needs the PHASE.md
+        code, out = run(*self.r, "migrate-feature", "epic/20-later/006-x.md", "--to", "epic/20-later")
+        self.assertEqual(code, 1)
+        self.assertIn("PHASE.md does not exist", out)
+
+    def pr(self, number, branch, files=(), title="Something", merged="2026-11-20T00:00:00Z", **kw):
+        return epic.pr_tasks(
+            {
+                "number": number,
+                "title": title,
+                "headRefName": branch,
+                "mergedAt": merged,
+                "files": [f if isinstance(f, dict) else {"path": f, "additions": 3, "deletions": 0} for f in files],
+                **kw,
+            }
+        )
+
+    def test_b03_branch_numbers_need_the_tasks_own_branch(self):
+        t = epic.load(self.repo)["tasks"][0]  # 001-api-skeleton
+        prs = [
+            self.pr(1, "feature/001-followups", ["a.py"]),  # another repo's feature 001, deployed here
+            self.pr(2, "factory/001-anything", ["b.py"]),  # this repo's factory job
+            self.pr(3, "feat/001-api-skeleton-v2", ["c.py"]),  # */NNN-slug with the task's slug
+            self.pr(4, "fix/001", ["d.py"]),  # a bare number
+            self.pr(5, "factory/001-fork", ["e.py"], isCrossRepository=True),  # a fork's branch
+        ]
+        ev = epic.task_evidence(self.repo, t, prs, [])
+        self.assertEqual([b["number"] for b in ev["merged_prs"]], [2, 3])
+
+    def test_b04_other_repos_prs_with_a_space(self):
+        own, known = {"demo"}, {"infra-local", "flashy"}
+        body = "Built in #5 and demo #6.\nDeployed by infra-local #129, seen on #62.\nAlso flashy #7 and x#9.\nPR #8 here.\n"
+        self.assertEqual(epic.cited_prs(body, own, known), {5, 6, 8})
+        self.assertEqual(epic.cited_prs("A follow-up #12 here", own, set()), {12})
+        self.assertEqual(epic.cited_prs("home-ops #3", own, set()), set())
+
+    def test_b05_merged_prs_paginate_and_cited_prs_fetched(self):
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            if cmd[:3] == ["gh", "pr", "list"]:
+                return subprocess.CompletedProcess(cmd, 0, "[]", "")
+            if cmd[:3] == ["gh", "pr", "view"]:
+                n = int(cmd[3])
+                pr = {
+                    "number": n,
+                    "title": "t",
+                    "headRefName": "x/y",
+                    "mergedAt": "2026-01-02T00:00:00Z",
+                    "files": [{"path": "api.py", "additions": 1, "deletions": 0}],
+                    "state": "MERGED",
+                }
+                return subprocess.CompletedProcess(cmd, 0, __import__("json").dumps(pr), "")
+            return real(cmd, **kw)
+
+        real = subprocess.run
+        p = self.repo / "epic" / "00-foundations" / "001-api-skeleton.md"
+        p.write_text(p.read_text() + "\n## Notes\nBuilt in #3.\n")
+        from unittest import mock
+
+        with mock.patch.object(epic.subprocess, "run", fake_run):
+            evs = epic.evidence(self.repo, [], remote=True)
+        lst = next(c for c in calls if c[:3] == ["gh", "pr", "list"])
+        self.assertGreaterEqual(int(lst[lst.index("--limit") + 1]), 5000)
+        self.assertIn(["gh", "pr", "view", "3"], [c[:4] for c in calls])
+        self.assertEqual([b["number"] for b in evs[0]["merged_prs"]], [3])
+
+    def test_b06_built_before_prs_suggests_check(self):
+        (self.repo / "api.py").write_text("x\n")
+        t = epic.load(self.repo)["tasks"][0]
+        t["body"] += "\n## Notes\n`api.py`\n"
+        ev = epic.task_evidence(self.repo, t, [], [])
+        self.assertEqual(ev["suggested_status"], "check")
+        self.assertIn("read the code", ev["why"])
+        self.assertFalse(ev["differs"])
+        t["body"] += "`gone.py`\n"
+        self.assertEqual(epic.task_evidence(self.repo, t, [], [])["suggested_status"], "in-progress")
+
+    def test_b07_removal_only_pr_does_not_build(self):
+        t = epic.load(self.repo)["tasks"][0]
+        t["body"] += "\n## Notes\nThe resource group in `stacks/rg/resources.yaml`, removed in #29.\n"
+        rm = self.pr(29, "chore/drop-rg", [{"path": "stacks/rg/resources.yaml", "additions": 0, "deletions": 40}])
+        ev = epic.task_evidence(self.repo, t, [rm], [])
+        self.assertEqual(ev["merged_prs"][0]["removal_only"], True)
+        self.assertNotEqual(ev["suggested_status"], "done")
+        self.assertIn("cited, removal only: #29", ev["why"])
+        self.assertIn("demo#29 merged 2026-11-20 (cited, removal only:", epic.history_body(ev, None, "demo"))
+        titled = self.pr(
+            31, "fix/rg", [{"path": "stacks/rg/resources.yaml", "additions": 1, "deletions": 3}], title="Remove the rg"
+        )
+        self.assertTrue(epic.removal_only(titled, [{"path": "stacks/rg/resources.yaml"}]))
+        built = self.pr(30, "feat/x", [{"path": "stacks/rg/resources.yaml", "additions": 5, "deletions": 1}])
+        t["body"] += "Rebuilt in #30.\n"
+        self.assertEqual(epic.task_evidence(self.repo, t, [rm, built], [])["suggested_status"], "done")
+
+    def test_b08_future_checks_stay_unticked(self):
+        text = TASK.replace(
+            "- [x] GET /jobs answers",
+            "- GET /jobs answers\n- The alerts are re-applied before the provider's one-year schedule end\n"
+            "- The certificate is renewed by 2027-01\n- A report runs every week\n- The next release keeps it",
+        )
+        out = epic.checkboxes_in_done_when(text)
+        self.assertIn("- [x] GET /jobs answers", out)
+        self.assertIn("- [ ] The alerts are re-applied", out)
+        self.assertIn("- [ ] The certificate is renewed", out)
+        self.assertIn("- [ ] A report runs every week", out)
+        self.assertIn("- [ ] The next release keeps it", out)
+        self.assertFalse(epic.stays_open("The token is checked before the request is sent"))
+
+    def test_b09_history_path_relative_to_cwd(self):
+        self.git("init", "-q")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "init")
+        cwd = os.getcwd()
+        try:
+            os.chdir(self.repo / "epic" / "00-foundations")
+            code, out = run(*self.r, "history", "001-api-skeleton.md", "--no-remote")
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Planned: ", out)
+
+    def test_b10_updated_is_utc(self):
+        self.assertEqual(epic.today(), epic.dt.datetime.now(epic.dt.UTC).date().isoformat())
+        f = "epic/00-foundations/001-api-skeleton.md"
+        run(*self.r, "set", f, "status=done")
+        self.assertEqual(epic.split((self.repo / f).read_text())[0]["updated"], epic.today())
+
+    def test_b11_comment_placeholders_and_real_html(self):
+        f = "epic/00-foundations/001-api-skeleton.md"
+        args = ["comment", f, "--login", "octo", "--source", "terminal", "--body"]
+        code, out = run(*self.r, *args, "Run it per <n> and per <sub-plan>, or <one line>.")
+        self.assertEqual(code, 0, out)
+        text = (self.repo / f).read_text()
+        self.assertIn("per `<n>` and per `<sub-plan>`, or `<one line>`.", text)  # inert for portfolio-map's check
+        for bad in ("a <b>bold</b> word", 'a <x href="y">link</x>', "<!-- note -->", "line<br>break"):
+            code, out = run(*self.r, *args, bad)
+            self.assertEqual(code, 1, bad)
+            self.assertIn("no HTML in a comment", out)
+        self.assertEqual(run(*self.r, *args, "keep `<br>` in code")[0], 0)
+        # the CLI prints the refusal on stderr and exits 1
+        script = Path(epic.__file__)
+        r = subprocess.run([sys.executable, str(script), *self.r, *args, "<b>x</b>"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("error: ", r.stderr)
+        self.assertIn("no HTML in a comment", r.stderr)
+
+    def test_b12_adr_slug_cut_at_a_word_without_stop_words(self):
+        self.assertEqual(
+            epic.slugify("Renovate gets the private wardens wheel the Nexus way", 7),
+            "renovate-gets-the-private-wardens-wheel",
+        )
+        self.assertEqual(epic.slugify("Move to the", 5), "move")
+
+    def test_b13_adr_new_adds_only_its_row(self):
+        run(*self.r, "adr", "new", "--title", "First", "--date", "2026-11-01")
+        idx = self.repo / "docs" / "adr" / "README.md"
+        drifted = idx.read_text().replace("| proposed |", "| accepted |")  # a status that drifted, by hand
+        idx.write_text(drifted)
+        run(*self.r, "adr", "new", "--title", "Second", "--date", "2026-11-02")
+        text = idx.read_text()
+        self.assertIn("| [0001](0001-first.md) | First | accepted | 2026-11-01 |", text)  # left alone
+        self.assertIn("| [0002](0002-second.md) | Second | proposed | 2026-11-02 |", text)
+        self.assertLess(text.index("0001-first"), text.index("0002-second"))
+        run(*self.r, "adr", "index")  # the full rewrite
+        self.assertIn("| [0001](0001-first.md) | First | proposed | 2026-11-01 |", idx.read_text())
+
+    def test_b14_b15_adr_fix_status_paragraph_and_options_not_chosen(self):
+        d = self.repo / "docs" / "adr"
+        d.mkdir(parents=True)
+        (d / "0001-x.md").write_text(
+            "# 0001. X\n\n**Status:** Accepted 2026-11-03, after the review\nwith the owner on the call.\n\n"
+            "## Context\nc\n\n## Decision\nd\n\n## Consequences\ne\n\n## Options not chosen\n- B\n"
+        )
+        rep = epic.adr_fix(self.repo, "octo")
+        self.assertEqual(rep["fixed"], ["0001-x.md"])
+        text = (d / "0001-x.md").read_text()
+        self.assertNotIn("with the owner on the call", text.split("## Context")[0].split("---", 2)[2])
+        self.assertIn("status: accepted", text)
+        self.assertNotIn("Not recorded when this decision was written", text)
+        self.assertNotIn("Options not chosen", text)
+        self.assertLess(text.index("## Considered options"), text.index("## Consequences"))
+        self.assertEqual(run(*self.r, "adr", "check")[0], 0)
+
+    def test_b16_inventory_phase(self):
+        (self.repo / "docs" / "features").mkdir()
+        (self.repo / "docs" / "features" / "005-old-feature.md").write_text(V1_FEATURE)  # phase: plan/3
+        (self.repo / "docs" / "features" / "007-linked.md").write_text(V1_FEATURE.replace("phase: plan/3\n", ""))
+        (self.repo / "docs" / "features" / "008-loose.md").write_text(V1_FEATURE.replace("phase: plan/3\n", ""))
+        (self.repo / "docs" / "plan.md").write_text(
+            "## Progress\n\n| Phase | Status | What is left |\n|---|---|---|\n"
+            "| 2. Linked | Done | [feature 007](features/007-linked.md) |\n"
+        )
+        p = self.repo / "epic" / "00-foundations" / "PHASE.md"
+        p.write_text(PHASE.replace("prs: [demo#1]", "prs: [demo#1]\nlegacy_ids: [plan/2]"))
+        phases = {Path(f["file"]).name: f["phase"] for f in epic.inventory(self.repo)["features"]}
+        self.assertEqual(phases["005-old-feature.md"], "plan/3")
+        self.assertEqual(phases["007-linked.md"], "plan/2 -> epic/00-foundations")
+        self.assertEqual(phases["008-loose.md"], "unplaced")
+        self.assertIn("phase=unplaced", run(*self.r, "inventory")[1])
+
+    def test_b17_planned_is_the_plan_rows_date(self):
+        self.git("init", "-q")
+        (self.repo / "epic" / "00-foundations" / "001-api-skeleton.md").unlink()
+        (self.repo / "docs" / "plan.md").write_text("| 1. Things | Planned | Retry the sync once |\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "plan", "--date", "2026-10-01T12:00:00Z")
+        (self.repo / "docs" / "features").mkdir()
+        (self.repo / "docs" / "features" / "009-retry.md").write_text(
+            TASK.replace('"API skeleton"', '"Retry the sync once"')
+        )
+        self.git("add", "-A")
+        env = {**os.environ, "GIT_COMMITTER_DATE": "2026-11-10T12:00:00Z"}
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.repo),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-qm",
+                "onboard",
+                "--date",
+                "2026-11-10T12:00:00Z",
+            ],
+            check=True,
+            env=env,
+        )
+        run(*self.r, "migrate-feature", "docs/features/009-retry.md", "--to", "epic/00-foundations", "--move-only")
+        ev = epic.evidence(self.repo, [], remote=False)[0]
+        self.assertEqual(ev["planned"]["date"], "2026-10-01")
+        self.assertEqual(ev["planned"]["path"], "docs/plan.md")
+        self.assertEqual(ev["planned"]["status"], "done")
 
 
 if __name__ == "__main__":

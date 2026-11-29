@@ -76,8 +76,10 @@ A repo has **one** list of phases. Build it from everything the repo has:
 Numbering:
 
 - Phases are numbered in order of the work, with gaps of 10 for a short list (`00`, `10`, `20` …) or 1 for a long
-  one (`00` to `99`), so a phase can later go between two. Keep an existing plan's numbers when the repo has one plan
-  and they fit in two digits; a sub-plan's phases take the next free numbers after the main plan's.
+  one (`00` to `99`), so a phase can later go between two (`15` between `10` and `20`, no folder renamed). Keep an
+  existing plan's numbers when the repo has one plan and they fit in two digits; a sub-plan's phases take the next
+  free numbers after the main plan's. The folder number is only a sort key: the Progress table and `E status` show
+  people each phase's ordinal (1, 2, 3 … over the non-backlog phases), so gaps never show.
 - Write each phase's old id in `legacy_ids` (`[plan/11]`, `[auto-claude-features/14]`): portfolio-map resolves old
   links and `phase:` values with it during the transition.
 - Task numbers never change: `016-plan-as-data.md` stays `016`. New tasks continue after the highest number (`E next`).
@@ -109,6 +111,8 @@ In this order, so each writer has what it needs:
    its move loses rename detection, and `history` loses its *Planned:* line):
    1. Move only: `E migrate-feature docs/features/NNN-slug.md --to epic/NN-slug --move-only` for every feature, then
       commit the renames alone (`git diff --cached -M --stat` shows only renames): *Move the feature files into epic/*.
+      `--move-only` makes the phase folder when it doesn't exist yet, so the PHASE.md files (step 3) can stay
+      unstaged and go in the convert commit; until then `E check` reports the missing PHASE.md, which is expected.
    2. Convert in place: `E migrate-feature epic/NN-slug/NNN-slug.md --to epic/NN-slug`. It converts the front matter
       (`draft` → `todo`, `ready` → `todo` without `ready: true` (it prints a note; `--keep-ready` keeps it, only when
       the evidence shows nothing is built yet), an integer priority to a name, `phase:`, `plan:`, `subtasks:` removed
@@ -151,7 +155,7 @@ In this order, so each writer has what it needs:
       sections as ADRs linked from each phase's `## Decisions`, then `E adr check` with 0 errors.
    8. `E gaps`: 0 items left, or each one explained in the PR body.
 9. One `migration` comment on EPIC.md: what was moved from where, and that phase numbers changed (old ids in
-   `legacy_ids`).
+   `legacy_ids`; people now see ordinals 1, 2, 3 … in the Progress table, not the folder numbers).
 10. `E render`, then `E check` until it reports 0 errors.
 
 Fix links into the moved files from the rest of this repo (`grep -rn "docs/features/\|docs/plan" --include=*.md`).

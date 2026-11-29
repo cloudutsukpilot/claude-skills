@@ -40,7 +40,7 @@
       "name": "project-manager",
       "source": "./plugins/project-manager",
       "description": "A repo's plan in epic/ (Epic, Phase, Task files mirrored to Jira): setup moves an onboarded repo's plan and features into it, update refreshes the statuses from PRs, place files a request in its phase and task before work starts.",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "category": "development",
       "keywords": [
         "project-management",

@@ -2,6 +2,57 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## project-manager 0.3.3 — 2026-11-30
+
+Phases are shown as 1, 2, 3 …; folder names stay as they are:
+
+- The Progress table is `| # | Phase | Status | PRs | What is left |`, one row per non-backlog phase in folder order:
+  `| {ordinal} | [{title}]({dir}/PHASE.md) | {status} | {prs} | {left} |`, the ordinal counting from 1, the link text
+  the title alone. The same bytes as portfolio-map's `epic render`. `render` writes it; `check` and `render --check`
+  also accept the old table (`| Phase | Status | PRs | What is left |`, `[NN. title]`) while repos move over, and
+  report either one stale when its rows no longer match.
+- `status` shows each phase's ordinal next to its folder number (`PHASE 2 (15)`), and `status --json` has `ordinal`.
+  Commands still take folders and paths.
+- `reference/epic-format.md`, `writing.md` and `setup.md`: folder numbers are a sort key with gaps (a phase between
+  `10` and `20` is `15`, nothing renamed), task numbers are repo-wide so a phase holds any number of tasks, and people
+  see ordinals.
+
+Fixes from four repo migrations on 2026-11-30:
+
+1. `set FILE status todo` (no `=`) deleted `status`. A pair without `=` is now refused, and nothing changes.
+2. `migrate-feature --move-only` makes the phase folder when it doesn't exist yet, so the PHASE.md can come in the
+   convert commit (setup step 4.1).
+3. `evidence` and `history` count a branch's number only for this repo's own task branches: `factory/NNN-…`,
+   `portfolio/…-NNN-…`, or a `*/NNN-slug` branch whose slug is the task's. A bare number in another branch
+   (homelab-gitops's `feature/021-followups` for portfolio-map's feature 021) or a fork's branch names nothing.
+4. `infra-local #129` (with a space) and `infra-local#129` are another repo's PR, and a bare `#N` after one on the same
+   line (`… seen on #62`) is that repo's too. Repo names come from `docs/project.yaml` relations, every `<repo>#N` in
+   `epic/`, or a name with `-`, `_` or `.`.
+5. `merged_prs()` asks for up to 10 000 PRs (gh pages through them; platform-wardens has about 450, 200 missed the
+   older ones), and `evidence` fetches a PR a task cites by number when the list doesn't hold it.
+6. `evidence` suggests `check` (read the code), not `in-progress`, when no PR names a task but every check is ticked and
+   every file it names exists: work built before PRs were used.
+7. A PR whose diff only deletes in the task's files (or is titled as a removal and deletes more than it adds) doesn't
+   build the task: it is listed as "cited, removal only" in `evidence` and the history comment.
+8. `migrate-feature` leaves future and recurring checks unticked on a done feature: before or by a date or an end,
+   every / each …, re-applied, renewed, next …, annual, recurring.
+9. `history`, `set` and `comment` take a path relative to the current directory too, when it lands under
+   `<repo>/epic/`.
+10. `updated:` is today in UTC, the clock of the comment headings, and git dates (`created`, the history comment) are
+    read in UTC. `set` and `migrate-feature` never write an `updated` before `created`.
+11. `comment` refuses only real HTML (an HTML comment, a known tag, or a tag with attributes); placeholders like `<n>`
+    and `<sub-plan>` are written as inline code, so portfolio-map's check passes too. Every refusal prints
+    `error: …` on stderr and exits 1.
+12. `adr new` slugs end on a word, without trailing stop words (`…-wardens-wheel`, not `…-wardens-wheel-the`).
+13. `adr new` adds only its own row to `docs/adr/README.md`; `adr index` is the full rewrite.
+14. `adr fix` takes a whole `**Status:**` paragraph, its continuation lines included.
+15. `## Options not chosen` (and `Options rejected`, `Rejected options`, `Rejected alternatives`) is renamed to
+    `## Considered options` and put in order, instead of a stub being added.
+16. `inventory` shows the phase each feature maps to: its `phase:`, else the old plan row that links it (`plan/3`),
+    with the `epic/` phase whose `legacy_ids` hold it (`plan/3 -> epic/20-…`), or `unplaced`.
+17. The history comment's *Planned:* date is the first commit that added the old plan row (its link or title) or any
+    file of the task's number, not the onboarding PR that wrote the feature file.
+
 ## software-factory 0.15.0 — 2026-11-29
 
 - Task files in `epic/` (portfolio-map's `portfolio-epic/v1`, homelab-gitops ADR 0129) are queued and built like
