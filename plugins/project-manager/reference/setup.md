@@ -68,7 +68,9 @@ A repo has **one** list of phases. Build it from everything the repo has:
 | A feature with no `phase:` | a task in the phase whose topic it delivers; `backlog/` when none fits and it isn't done |
 | A done feature with no phase that fits | a task in a phase named after what it built (for example `00-foundations`) |
 | `**Status:**` lines, `- [x]` / `- [ ]` checklists, TODO lists in plans | Done when checks of the phase or task they describe |
-| A plan's *Decided*, *Design in short*, *Open questions* sections | kept as extra sections in EPIC.md (repo-wide) or the PHASE.md they belong to |
+| A plan's *Decided* / *Design decisions* sections | ADRs in `docs/adr/`, linked from the `## Decisions` section of the node they belong to (`reference/adr.md`) |
+| A plan's *Design in short*, *Open questions* sections | kept as extra sections in EPIC.md (repo-wide) or the PHASE.md they belong to |
+| `docs/decisions/*.md`, or `docs/adr/` files that fail the format | `docs/adr/` in homelab-gitops's format (`epic.py adr migrate` / `adr fix`, `reference/adr.md`) |
 | `## Work log` sections and `docs/worklog/*.md` | `migration` comments on the node they describe (`epic.py migrate-feature` folds a task's own work log) |
 
 Numbering:
@@ -126,7 +128,7 @@ In this order, so each writer has what it needs:
 7. Old plan files: after their content is in EPIC.md and the PHASE.md files, `git rm docs/plan.md docs/plans/*.md`
    (and `PLAN.md`). Replace `docs/features/` with a single `docs/features/README.md` that is a table of old path →
    new path, so links from other repos still lead somewhere. Remove `docs/plans/` when empty. Keep `docs/roadmap.md`,
-   `docs/memory/`, `docs/adr/` and other docs.
+   `docs/memory/`, `docs/adr/` (after step 8.7) and other docs.
 8. **Check every item against the repo and rewrite it** (`reference/writing.md`):
    1. `E evidence` (all tasks): per task, where it was planned and with which status, the merged and open PRs and
       the commits that name it, whether the files it names exist, and the status that points to. Lines marked `!`
@@ -145,7 +147,9 @@ In this order, so each writer has what it needs:
    5. `E evidence --fix-created`: a `created` later than the first merged PR that built the task (git dates the
       file, not the plan) moves back to that merge date.
    6. EPIC.md: `status` from the phases, `status_note` one line on where the plan stands today.
-   7. `E gaps`: 0 items left, or each one explained in the PR body.
+   7. Decisions (`reference/adr.md`, *In setup*): `E adr migrate` / `fix` / `index`, the old plans' *Decided*
+      sections as ADRs linked from each phase's `## Decisions`, then `E adr check` with 0 errors.
+   8. `E gaps`: 0 items left, or each one explained in the PR body.
 9. One `migration` comment on EPIC.md: what was moved from where, and that phase numbers changed (old ids in
    `legacy_ids`).
 10. `E render`, then `E check` until it reports 0 errors.
