@@ -2,6 +2,20 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## project-manager 0.2.0 — 2026-11-29
+
+- Standard areas: `templates/areas.yaml` and `reference/areas.md`. 10 areas (UI, Backend, AI and agents, Data and
+  storage, CI/CD, Infrastructure, Security, Observability, Quality, Docs) with 54 sub-areas (UI - sidebar, UI - main
+  view, UI - tabs, Backend - APIs, Backend - request processing, Database - schema, Database - indexing, CI/CD -
+  workflows, CI/CD - secrets …), each with a hint and the words that point to it; the areas each repo type starts
+  with; and how a feature splits into one task per area. They are components in `docs/project.yaml` (area at level 1,
+  sub-area or domain component at level 2 with `parent:`), so the schema doesn't change. Checked against the 109
+  components of the 13 onboarded repos and the features of four of them.
+- `setup` builds the component tree from the areas and gives existing components an area as parent (ids kept);
+  `place` classifies a request into areas (`epic.py areas --match`) and splits a feature into one task per area.
+- `epic.py areas [--match TEXT] [--type T]`: the catalogue for the repo's type with what the repo already has, or
+  the sub-areas and components a request's words point to.
+
 ## project-manager 0.1.0 — 2026-11-29
 
 - New plugin. The `project-manager` skill keeps a repo's plan in `epic/` (portfolio-map's `portfolio-epic/v1`:

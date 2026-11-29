@@ -2,10 +2,15 @@ schema: portfolio/v2
 name: <repo name>
 type: <app | iac-shared-module | iac-consumer | gitops | blog>
 summary: <the mind map's one line>
+# Components follow the standard areas (templates/areas.yaml): the area at level 1, its sub-areas or the repo's own
+# domain components at level 2 (parent: the area), only what the repo has.
 components:
-  - id: <kebab-case id>
-    name: <Name>
-    path: <main folder>
+  - {id: ui, name: UI, path: <frontend folder>}
+  - {id: ui-sidebar, name: "UI - sidebar", parent: ui, path: <file or folder>}
+  - {id: backend, name: Backend, path: <backend folder>}
+  - {id: backend-api, name: "Backend - APIs", parent: backend, path: <routes folder>}
+  - {id: <domain-component>, name: <Name>, parent: backend, path: <folder>}
+  - {id: cicd, name: CI/CD, path: .github/workflows}
 relations: []
 # jira: {site: …, project_key: …, account: …}   only through Connect to Jira in portfolio-map
 # agent: claude                                  the project's coding tool

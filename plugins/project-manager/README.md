@@ -41,7 +41,8 @@ leads.
 
 `scripts/epic.py` (Python 3.10+, PyYAML; `gh` for `next` and `prs`) does the mechanical parts: `status`, `check`,
 `render` (EPIC.md's generated Progress table), `next` (the next free task number, open PRs included), `new-phase`,
-`new-task`, `set`, `comment`, `inventory`, `migrate-feature` and `prs`. `python3 scripts/epic.py --help` lists them.
+`new-task`, `set`, `comment`, `inventory`, `migrate-feature`, `prs` and `areas` (the catalogue for the repo's type,
+or the sub-areas a request's words point to). `python3 scripts/epic.py --help` lists them.
 
 ## Files
 
@@ -52,5 +53,6 @@ leads.
 | `reference/setup.md` | Onboarding and migration: the same rules portfolio-map's *Onboard…* uses for `portfolio/v2` |
 | `reference/update.md` | How evidence (PRs, factory jobs, commits) becomes status changes and comments |
 | `reference/place.md` | Placing a request before the work, and closing the task when it's done |
+| `reference/areas.md`, `templates/areas.yaml` | The standard areas and sub-areas (UI - sidebar, Backend - APIs, Database - schema, CI/CD - secrets …) a task's component comes from, per repo type, and how a feature splits into one task per area |
 | `templates/` | EPIC.md, PHASE.md, task.md, the epic README, `docs/project.yaml` and the repo type defaults |
 | `tests/test_epic.py` | `python3 -m unittest discover -s plugins/project-manager/tests` |
