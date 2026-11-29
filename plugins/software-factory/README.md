@@ -1,12 +1,14 @@
 # software-factory
 
-A software factory you can run in any repo. You write feature requests as files in `docs/features/`;
+A software factory you can run in any repo. You write feature requests as files in `docs/features/`, or as task
+files in `epic/` on a repo that tracks its work there (portfolio-map's `portfolio/v2`);
 `/factory run` takes each `ready` one through a fixed pipeline of agents and scripts, and every
 feature ends as a reviewed pull request. **The factory never merges**: you read the PR and merge it,
 or send feedback for another round.
 
 ```
 docs/features/NNN-slug.md (status: ready; complexity hint, references, images in docs/features/assets/)
+  or epic/NN-slug/NNN-slug.md (status: todo + ready: true; the phase from the folder, its agent from PHASE.md)
   ┆ docs/memory/ lessons that match it → "Before you start" checklist for intake and the builder
   → intake      worth building? at what scope? risk + surfaces + tier (or asks you, or rejects)
   ├ quick:      [script] short spec.md from intake's criteria or Done when; no spec-writer, code lens only
@@ -69,7 +71,7 @@ the sha256 against the release's `checksums.txt`), or set `"gate": {"secret_scan
 ## Use it
 
 ```
-/factory new <description>      write docs/features/NNN-slug.md (status: ready) and open a PR for it
+/factory new <description>      write docs/features/NNN-slug.md (status: ready), or an epic/ task file, and open a PR
 /factory check <feature>        is it ready to run with nobody to ask? fixed rules, then intake's questions now
 /factory run [<feature>]        work every ready feature (or one), `concurrency` at a time; resumes jobs
 /factory status                 every job: stage, round, reviews, PR
@@ -84,6 +86,18 @@ the sha256 against the release's `checksums.txt`), or set `"gate": {"secret_scan
 
 Only features with `status: ready` **on the base branch** run, so queuing a feature is a reviewed
 change too. The file format is in [reference/feature-format.md](reference/feature-format.md).
+
+### Tasks in epic/
+
+On a repo whose `docs/project.yaml` says `schema: portfolio/v2`, the queue is `epic/` (portfolio-map's
+`portfolio-epic/v1`, homelab-gitops ADR 0129): a task file `epic/<phase>/NNN-slug.md` with `status: todo` and
+`ready: true` runs; its phase is its folder and the phase's `PHASE.md` `agent:` picks its coding tool; its
+`## Done when` is a `- [ ]` checklist that QA reports item by item; its images are in the phase folder's `assets/`.
+The job keeps the task's number (`factory/NNN-slug`). When the job ends at the approver, `factory.py finish` closes
+the task in the job's own branch before marking the PR ready: `status: done`, `ready` removed, the checks QA
+verified ticked, one `factory` entry under `## Comments` (what was built, the PR, the checks), and EPIC.md's
+Progress row of the phase; the portfolio's Jira sync posts that comment once the PR is merged. `docs/features/` is
+still read, so a repo works the same before and after its migration. Details: feature-format.md, *Tasks in epic/*.
 
 ### Complexity tiers: quick, standard, complex
 

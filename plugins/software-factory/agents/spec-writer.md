@@ -71,8 +71,11 @@ Choices you made where the request was ambiguous, each with a one-line reason.
 - The smallest change that fully meets the scope. No options, fallbacks or extras.
 - Carry intake's `## Assumptions` into yours: the builder and the approver read the spec, not intake.md.
 - Reuse what exists: name the existing pattern, helper or component in Context and require it.
-- Always include, as the last requirement: set `status: done` in the feature file
-  (`<feature path from job.json>`) and add a `## Factory` section with the job id, today's date, what
-  was built and what was left out.
+- Always include, as the last requirement, how the job closes its file. A feature file in `docs/features/`:
+  set `status: done` in it (`<feature path from job.json>`) and add a `## Factory` section with the job id,
+  today's date, what was built and what was left out. A task file in `epic/` (the paths line says `Task: …`):
+  leave its front matter, its `## Done when` checks and its `## Comments` as they are, because `factory.py`
+  closes it in the job's branch when the job ends (`status: done`, the checks QA verified ticked, a `factory`
+  comment, EPIC.md's Progress row).
 - Use the repo's real check commands from AGENTS.md in the criteria. Ask for new tests only where the
   repo already has a test runner.
