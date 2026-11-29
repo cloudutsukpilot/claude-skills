@@ -22,6 +22,25 @@ Versions are per plugin and tagged `<plugin>-v<version>`.
   login is `FACTORY_COMMENT_LOGIN`, else gh's, else EPIC.md's `owner`. `adopt` finds a task file as it finds a
   feature file. Checked against portfolio-map's `epic check` on its `epic-demo` fixture.
 
+## project-manager 0.3.1 — 2026-11-29
+
+Fixes from the first real setup (portfolio-map #87):
+
+- Level-3 components get the area's name in the title (`Docs - Manifest schema`, not `Docs - API reference -
+  Manifest schema`).
+- `migrate-feature` leaves live checks (a real site, the cluster, the owner, after a deploy) unticked on a done
+  feature, doesn't carry `status: ready` over as `ready: true` (`--keep-ready` does), rewrites relative links for the
+  new folder (a link to a moved task follows it) and reports the ones that don't resolve.
+- `migrate-feature --move-only`, then a convert in place: setup moves the features in a renames-only commit first, so
+  git keeps every file's history and `history` its *Planned:* line.
+- `evidence` and `history` count PRs a task cites (`#57`, `<repo>#57`), keep a blocked task blocked until it is fully
+  built, and report a `created` later than the first merge (`--fix-created` moves it back).
+- `new-phase` works before `epic/` exists and writes `priority: medium` and the reporter as assignee.
+- setup and update: a phase-level check that is still left gets a task of its own, since the board shows a phase Done
+  once all its tasks are; a setup PR merges with rebase (or a merge commit), never squash, so the renames-only
+  commit survives; the `E() { … }` function for zsh; a note that portfolio-map's ports of the evidence and
+  title code follow this plugin.
+
 ## project-manager 0.3.0 — 2026-11-29
 
 - `setup` checks every moved task against the repo instead of copying the old file's status: `epic.py evidence`

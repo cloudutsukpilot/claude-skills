@@ -13,7 +13,7 @@ request, and Jira follows.
 ## 0. Paths
 
 `PLUGIN` = two folders above this skill's base directory. `E` = `python3 <PLUGIN>/scripts/epic.py --repo <repo
-root>`: write the full command every time (a shell variable holding a command doesn't split in zsh). It needs Python
+root>`: write the full command every time, or define a function, which works in zsh and bash: `E() { python3 <PLUGIN>/scripts/epic.py --repo <root> "$@"; }` (a shell variable holding a command doesn't split in zsh). It needs Python
 3.10+ and PyYAML; `gh` for `next` and `prs`.
 
 | Read | When |
@@ -28,7 +28,8 @@ root>`: write the full command every time (a shell variable holding a command do
 
 `E` commands: `status [--json] [--open]`, `check`, `evidence [FILE …] [--open]`, `history FILE [--now] [--write]`,
 `gaps [--open]`, `render [--check]`, `next`, `new-phase`, `new-task`, `set FILE k=v …`,
-`comment FILE --login --source [--ref] --body`, `inventory`, `migrate-feature SRC --to epic/NN-slug`,
+`comment FILE --login --source [--ref] --body`, `inventory`, `migrate-feature SRC --to epic/NN-slug [--move-only]
+[--keep-ready]`, `evidence --fix-created`,
 `prs [--since]`, `areas [--match TEXT]`. `E --help` explains each.
 
 ## 1. Pick the mode

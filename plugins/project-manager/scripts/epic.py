@@ -17,12 +17,12 @@ Commands (all take --repo DIR, default the current directory):
   set FILE key=value ...               set front matter keys (and updated: today), keeping the rest of the file
   comment FILE --login L --source S [--ref R] (--body TEXT | --body-file F | stdin)
   inventory [--json]                   the old portfolio/v1 files a setup has to move
-  migrate-feature SRC --to epic/NN-slug [--reporter L] [--no-git]
+  migrate-feature SRC --to epic/NN-slug [--reporter L] [--no-git] [--move-only] [--keep-ready] [--keep-title]
                                        git mv a docs/features file into a phase folder and convert its front matter
   prs [--since YYYY-MM-DD] [--json]    merged PRs (gh), each with the task numbers it names
   gaps [--open] [--json]               per item, what it lacks against the format: area in the title, summary,
                                        What, Why, Done when checks, an area for its component, template TODOs
-  evidence [FILE ...] [--open] [--json] [--no-remote]
+  evidence [FILE ...] [--open] [--json] [--no-remote] [--fix-created]
                                        per task: where it was planned, the merged and open PRs and commits that name
                                        it, the files it names, and the status that evidence points to
   history FILE [--now TEXT] [--write --login L] [--no-remote]
@@ -39,6 +39,7 @@ import argparse
 import contextlib
 import datetime as dt
 import json
+import os
 import re
 import subprocess
 import sys
@@ -570,6 +571,7 @@ Drafts from requests, ideation, the roadmap and issues that nobody has placed in
 
 def new_phase(repo: Path, a) -> Path:
     num = f"{int(a.num):02d}"
+    (repo / "epic").mkdir(exist_ok=True)
     for d in (repo / "epic").iterdir():
         if d.is_dir() and d.name.startswith(f"{num}-"):
             raise SystemExit(f"phase {num} already exists: epic/{d.name}")
@@ -581,8 +583,8 @@ def new_phase(repo: Path, a) -> Path:
         "title": a.title,
         "summary": a.summary,
         "status": "todo",
-        "priority": a.priority,
-        "assignee": a.assignee,
+        "priority": a.priority or "medium",
+        "assignee": a.assignee or reporter,
         "reporter": reporter,
         "created": today(),
         "updated": today(),
@@ -701,10 +703,61 @@ def file_dates(repo: Path, rel: str) -> tuple[str | None, str | None, str | None
     return (log[-1] if log else None), (log[0] if log else None), None
 
 
+def rewrite_links(repo: Path, text: str, old_dir: Path, new_dir: Path) -> tuple[str, list[str]]:
+    """Relative links written from old_dir, rewritten for new_dir; a link to a moved task follows it into epic/.
+    Returns the text and the links that still don't resolve (old plans: point them at the PHASE.md by hand)."""
+    broken = []
+    tasks = {f.name: f for f in (repo / "epic").glob("*/*.md")} if (repo / "epic").is_dir() else {}
+
+    def fix(m):
+        href = m.group("href")
+        path, _, frag = href.partition("#")
+        if not path or re.match(r"^[a-z][a-z0-9+.-]*:", path, re.I) or path.startswith("/"):
+            return m.group(0)
+        target = (old_dir / path).resolve()
+        if not target.exists() and target.name in tasks:
+            target = tasks[target.name].resolve()
+        if not target.exists():
+            broken.append(href)
+            return m.group(0)
+        new = os.path.relpath(target, new_dir.resolve()) + (f"#{frag}" if frag else "")
+        return m.group(0).replace(f"({href}", f"({new}", 1)
+
+    parts = re.split(r"(```.*?```|~~~.*?~~~)", text, flags=re.S)
+    parts = [x if i % 2 else LINK_RE.sub(fix, x) for i, x in enumerate(parts)]
+    return "".join(parts), broken
+
+
 def migrate_feature(
-    repo: Path, src: Path, to: Path, reporter: str | None, use_git: bool, keep_title: bool = False
+    repo: Path,
+    src: Path,
+    to: Path,
+    reporter: str | None,
+    use_git: bool,
+    keep_title: bool = False,
+    keep_ready: bool = False,
+    move_only: bool = False,
 ) -> Path:
     rel = str(src.resolve().relative_to(repo.resolve()))
+    dest = to / src.name
+    in_place = src.resolve() == dest.resolve()
+    if to.name == BACKLOG:
+        find_phase_dir(repo, BACKLOG)
+    elif not (to / "PHASE.md").is_file():
+        raise SystemExit(f"{to.relative_to(repo)}/PHASE.md does not exist: write the phase first (new-phase)")
+    if move_only:
+        if not in_place:
+            if use_git:
+                git(repo, "mv", rel, str(dest.relative_to(repo)))
+            else:
+                src.rename(dest)
+        return dest
+    old_dir = src.parent
+    if in_place:  # moved in an earlier commit: links were written from where git last saw it
+        hist = path_history(repo, rel) if use_git else []
+        before = next((h["path"] for h in hist if h["path"] and not h["path"].startswith("epic/")), None)
+        if before:
+            old_dir = repo / Path(before).parent
     text = src.read_text()
     meta, body, err = split(text)
     if err:
@@ -715,8 +768,14 @@ def migrate_feature(
     created, updated, _ = file_dates(repo, rel) if use_git else (None, None, None)
     status = str(meta.get("status") or "draft")
     values: dict = {"status": V1_STATUS.get(status, status if status in STATUSES else "todo")}
-    if status == "ready":
+    if status == "ready" and keep_ready:
         values["ready"] = True
+    elif status == "ready":
+        print(
+            f"note: {rel} was ready (queued for the factory); ready: true not carried over, the owner re-queues it "
+            "after the evidence check (--keep-ready keeps it)",
+            file=sys.stderr,
+        )
     pr = meta.get("priority")
     if isinstance(pr, int) and not isinstance(pr, bool):
         values["priority"] = V1_PRIORITY.get(pr, "lowest")
@@ -735,15 +794,18 @@ def migrate_feature(
         new = add_checks(new, [str(s) for s in subtasks])
     new = checkboxes_in_done_when(new)
     new = fold_work_log(new, values["reporter"])
-    dest = to / src.name
-    if to.name == BACKLOG:
-        find_phase_dir(repo, BACKLOG)
-    elif not (to / "PHASE.md").is_file():
-        raise SystemExit(f"{to.relative_to(repo)}/PHASE.md does not exist: write the phase first (new-phase)")
-    if use_git:
-        git(repo, "mv", rel, str(dest.relative_to(repo)))
-    else:
-        src.rename(dest)
+    new, broken = rewrite_links(repo, new, old_dir, to)
+    for href in broken:
+        print(
+            f"note: {dest.relative_to(repo)}: link {href!r} doesn't resolve: point it at the PHASE.md or task that "
+            "replaced it",
+            file=sys.stderr,
+        )
+    if not in_place:
+        if use_git:
+            git(repo, "mv", rel, str(dest.relative_to(repo)))
+        else:
+            src.rename(dest)
     dest.write_text(new)
     return dest
 
@@ -755,10 +817,18 @@ def add_checks(text: str, items: list[str]) -> str:
     return text.rstrip("\n") + "\n\n## Done when\n" + lines + "\n"
 
 
+LIVE_CHECK_RE = re.compile(
+    r"\b(live|real (?:site|repo|cluster|run|phone|device|jira|account)|on the (?:site|cluster|phone|homelab)|"
+    r"in production|production|end[- ]to[- ]end on|manually|by hand|owner|after (?:the )?(?:deploy|merge|release))\b",
+    re.I,
+)
+
+
 def checkboxes_in_done_when(text: str) -> str:
-    """Plain bullets under ## Done when become `- [ ]` (or `- [x]` when the task is done)."""
+    """Plain bullets under ## Done when become `- [ ]`, or `- [x]` when the task is done, except live checks (a real
+    site, the cluster, the owner, after a deploy), which stay unticked until something shows them done."""
     meta = split(text)[0]
-    mark = "x" if meta.get("status") == "done" else " "
+    done = meta.get("status") == "done"
     out, inside, fence = [], False, False
     for line in text.split("\n"):
         if line.startswith("## "):
@@ -767,6 +837,7 @@ def checkboxes_in_done_when(text: str) -> str:
             fence = not fence
         bm = re.match(r"^([-*+]|\d+[.)])\s+(?!\[[ xX]\])(.*)$", line)
         if inside and not fence and bm:
+            mark = "x" if done and not LIVE_CHECK_RE.search(bm.group(2)) else " "
             line = f"- [{mark}] {bm.group(2)}"
         elif (
             inside
@@ -775,6 +846,7 @@ def checkboxes_in_done_when(text: str) -> str:
             and line.strip()
             and not re.match(r"^\d+[.)]", line)
         ):
+            mark = "x" if done and not LIVE_CHECK_RE.search(line) else " "
             line = f"- [{mark}] {line.strip()}"
         out.append(line)
     return "\n".join(out)
@@ -885,11 +957,11 @@ def component_label(repo: Path, cid: str | None) -> str | None:
     parent = c.get("parent")
     if not parent or " - " in name:
         return name
-    pc = comps.get(parent) or {}
-    root = str(pc.get("name") or cat.get(parent) or parent)
-    if pc.get("parent") and " - " not in root:  # level 3: the area's name, not the sub-area's
-        root = component_label(repo, parent) or root
-        root = root.split(" - ", 1)[0]
+    top, seen = parent, {cid}
+    while (comps.get(top) or {}).get("parent") and top not in seen:  # level 3: the area, not the sub-area
+        seen.add(top)
+        top = comps[top]["parent"]
+    root = str((comps.get(top) or {}).get("name") or cat.get(top) or top).split(" - ", 1)[0]
     if name.lower().startswith(root.lower() + " ") and len(name) > len(root) + 1:  # "Backend API" -> "Backend - API"
         name = name[len(root) + 1 :]
     return f"{root} - {name}"
@@ -1012,9 +1084,21 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
     slug = TASK_FILE_RE.match(Path(t["file"]).name).group("slug")
     slug_words = slug.split("-")
 
+    try:
+        pname = (yaml.safe_load((repo / "docs" / "project.yaml").read_text()) or {}).get("name")
+    except (OSError, yaml.YAMLError):
+        pname = None
+    names_of_repo = {repo_name(repo), repo.name, pname}
+    cited = {
+        int(n)
+        for r, n in re.findall(r"(?<![\w/])([A-Za-z0-9_.-]+)?#(\d+)\b", re.sub(r"^#+ .*$", "", t["body"], flags=re.M))
+        if not r or r in names_of_repo
+    }
+
     def mine(pr):
-        """Named in the branch or title, the branch is the task's slug, or a focused PR that changes its file."""
-        if num in pr.get("named", []):
+        """Named in the branch or title, cited in the task (`#57`, `<repo>#57`), the branch is the task's slug, or a
+        focused PR that changes its file."""
+        if num in pr.get("named", []) or pr["number"] in cited:
             return True
         branch = (pr.get("headRefName") or "").rsplit("/", 1)[-1]
         if len(slug_words) >= 2 and (
@@ -1059,6 +1143,8 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
         inflight_work = inflight
     if status == "rejected":
         hint, why = "rejected", "the owner rejected it"
+    elif status == "blocked" and not (shipped and (total == 0 or done == total)):
+        hint, why = "blocked", "blocked in the file; keep it while the reason in its comments still holds"
     elif shipped and (total == 0 or done == total) and not inflight_work:
         hint, why = "done", f"merged with code changes in {', '.join('#%d' % b['number'] for b in shipped)}"
     elif shipped or inflight_work or (total and done):
@@ -1076,10 +1162,14 @@ def task_evidence(repo: Path, t: dict, merged: list[dict] | None, opened: list[d
         hint, why = "check", "no PR names it, but every file it names exists: read them, it may be built"
     else:
         hint, why = status, "no PR or commit names it"
+    first_merge = min((b["merged"] for b in built if b["merged"]), default=None)
+    created = str(t["meta"].get("created") or "")
     return {
         "file": t["file"],
         "number": num,
         "title": t["meta"].get("title"),
+        "created": created,
+        "created_fix": first_merge if first_merge and created and first_merge < created else None,
         "component": t["meta"].get("component"),
         "status": status,
         "checks": [done, total],
@@ -1381,12 +1471,15 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--reporter")
     s.add_argument("--no-git", action="store_true")
     s.add_argument("--keep-title", action="store_true", help="don't put the area label in front of the title")
+    s.add_argument("--keep-ready", action="store_true", help="carry status: ready over as ready: true")
+    s.add_argument("--move-only", action="store_true", help="only git mv; convert later in place (keeps renames)")
     s = sub.add_parser("gaps")
     s.add_argument("--open", action="store_true", help="only items that are todo, in-progress or blocked")
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("evidence")
     s.add_argument("files", nargs="*")
     s.add_argument("--open", action="store_true", help="only tasks that are todo, in-progress or blocked")
+    s.add_argument("--fix-created", action="store_true", help="set created to the first merge when it is later")
     s.add_argument("--json", action="store_true")
     s.add_argument("--no-remote", action="store_true")
     s = sub.add_parser("history")
@@ -1460,7 +1553,11 @@ def main(argv: list[str] | None = None) -> int:
         to = Path(a.to) if Path(a.to).is_absolute() else repo / a.to
         if not PHASE_DIR_RE.match(to.name) or to.parent.resolve() != (repo / "epic").resolve():
             raise SystemExit("--to is a phase folder, epic/NN-slug or epic/backlog")
-        print(migrate_feature(repo, src, to, a.reporter, not a.no_git, a.keep_title).relative_to(repo))
+        print(
+            migrate_feature(
+                repo, src, to, a.reporter, not a.no_git, a.keep_title, a.keep_ready, a.move_only
+            ).relative_to(repo)
+        )
         return 0
     if a.cmd == "areas":
         return cmd_areas(repo, a.match, a.type)
@@ -1490,6 +1587,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "evidence":
         evs = evidence(repo, a.files, not a.no_remote, a.open)
+        for ev in evs:
+            if ev["created_fix"] and a.fix_created:
+                f = repo / ev["file"]
+                f.write_text(fm_set(f.read_text(), {"created": ev["created_fix"]}))
+                ev["created"] = ev["created_fix"]
         if a.json:
             print(json.dumps(evs, indent=2, default=str))
             return 0
@@ -1500,6 +1602,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"{mark} {ev['number']} {ev['status']:<11} -> {ev['suggested_status']:<11} [{done}/{total}] {ev['title']}"
             )
             print(f"      {ev['why']}")
+            if ev["created_fix"] and not a.fix_created:
+                print(f"      created {ev['created']} is after its first merge {ev['created_fix']} (--fix-created)")
         n = sum(ev["differs"] for ev in evs)
         print(f"evidence: {len(evs)} task(s), {n} whose status the repo contradicts (marked !)")
         return 0
