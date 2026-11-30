@@ -104,7 +104,9 @@ a theme toggle, and the choice survives a reload", "`mytool --help` lists `expor
 numbered acceptance criteria, and the QA step runs every one of them (a command, the app on its own port,
 Playwright for a page) before any reviewer looks: a line like "works well" or "is clean" can't be exercised
 and fails QA. `/factory check <feature>` checks this, and runs intake as a preflight that asks its questions
-now, while you can answer them in the file.
+now, while you can answer them in the file. Each question comes with its options and a recommended answer
+(0.17.0). Answer in the body, or in a `## Comments` entry headed "Answers to intake's questions" (portfolio-map's
+*Answer…* writes one): intake reads both the next time.
 
 ## Status
 
