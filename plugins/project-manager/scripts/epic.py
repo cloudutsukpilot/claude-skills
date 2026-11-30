@@ -517,13 +517,27 @@ def parse_value(raw: str):
 
 
 SLUG_STOP_WORDS = frozenset(
-    "a an the of to and or for in on at by with from into as is are be its it that this than then via".split()
+    (
+        "a an the of to and or for in on at by with from into as is are be its it that this than then via"
+        " behind over under through without across after before about per not no nor but so if when where which who"
+        " whose while each every all any only own our their your his her my we they he she you"
+    ).split()
 )
+# A clause break in a title: a slug that reaches one stops there rather than mid-phrase (`…answer: the model …`).
+SLUG_BREAK_RE = re.compile(r"\s*(?:[:;,()\[\]]|\s[-–—]\s|[–—])\s*")
 
 
 def slugify(title: str, words: int = 5) -> str:
-    """At most `words` whole words, without the stop words a cut leaves at the end (`…-wheel-the` → `…-wheel`)."""
-    parts = re.sub(r"[^a-z0-9]+", " ", re.sub(r"['’]", "", title.lower())).split()[:words]
+    """At most `words` whole words. A longer title ends at its first clause break (`:`, `;`, `,`, a dash, a bracket)
+    when one comes after two words or more. Without the stop words a cut leaves at the end
+    (`…-wheel-the` → `…-wheel`)."""
+    clean = re.sub(r"['’]", "", title.lower())
+    first = SLUG_BREAK_RE.split(clean, maxsplit=1)[0]
+    head = re.sub(r"[^a-z0-9]+", " ", first).split()
+    parts = re.sub(r"[^a-z0-9]+", " ", clean).split()
+    if len(parts) > words and 2 <= len(head) < len(parts):  # only when the title must be cut anyway
+        parts = head
+    parts = parts[:words]
     while len(parts) > 1 and parts[-1] in SLUG_STOP_WORDS:
         parts.pop()
     return "-".join(parts) or "task"
@@ -1788,10 +1802,16 @@ def adr_index(repo: Path) -> Path:
         (d / "template.md").write_text((ADR_TEMPLATES / "adr.md").read_text())
     idx = d / "README.md"
     text = idx.read_text() if idx.exists() else (ADR_TEMPLATES / "adr-README.md").read_text()
+    kept = index_notes(text)
     rows = []
     for f in adr_files(repo):
         a = adr_meta(f)
-        rows.append(f"| [{a['id']}]({a['file']}) | {cell(a['title'])} | {a['status']} | {a['date']} |")
+        title, status = cell(a["title"]), a["status"]
+        old_title, old_status = kept.get(a["file"], ("", ""))
+        rows.append(
+            f"| [{a['id']}]({a['file']}) | {keep_note(title, old_title)} | {keep_note(status, old_status)} "
+            f"| {a['date']} |"
+        )
     lines = text.rstrip("\n").split("\n")
     start = next((i for i, x in enumerate(lines) if re.match(r"^\|\s*ADR\s*\|", x)), None)
     if start is None:
@@ -1803,6 +1823,26 @@ def adr_index(repo: Path) -> Path:
         new = "\n".join(lines[:start] + ADR_TABLE_HEAD.split("\n") + rows + lines[end:]).rstrip("\n") + "\n"
     idx.write_text(new)
     return idx
+
+
+def index_notes(text: str) -> dict[str, tuple[str, str]]:
+    """{ADR file: (title cell, status cell)} of the index's rows, to keep the notes written there by hand."""
+    out = {}
+    for line in text.splitlines():
+        m = re.match(r"^\|\s*\[\d{4}\]\(([^)]+)\)\s*\|(.*)\|\s*$", line)
+        if m:
+            cells = [c.strip() for c in re.split(r"(?<!\\)\|", m.group(2))]
+            if len(cells) >= 2:
+                out[m.group(1)] = (cells[0], cells[1])
+    return out
+
+
+def keep_note(value: str, old: str) -> str:
+    """The cell's value with the note a person added after it in the index (`Title (amends 0005)`, `accepted (in
+    part)`), kept while the value itself is unchanged; a changed value drops the note."""
+    if old.startswith(value) and len(old) > len(value) and old[len(value)] in " ;,(—–-":
+        return old
+    return value
 
 
 def add_decision_link(repo: Path, node_file: Path, adr: Path, title: str) -> None:
@@ -1936,7 +1976,8 @@ def convert_adr(text: str, fid: str, owner: str, repo: str, git_date: str | None
                 i += 1
                 val = f"{val} {lines[i].strip()}".strip()
             if key == "status":
-                status, d2 = _adr_status(val)
+                st, d2 = _adr_status(val)
+                status = val if st == "proposed" and re.search(r"supersed", val, re.I) else st
                 date = date or d2
             elif key in ("date", "decided"):
                 date = date or (re.search(r"\d{4}-\d{2}-\d{2}", val) or [None])[0]
@@ -1946,8 +1987,18 @@ def convert_adr(text: str, fid: str, owner: str, repo: str, git_date: str | None
                 kept.append(f"{mm.group(1).strip()}: {val}")
         i += 1
     rest = lines[i:]
+    raw_status = status
     if status and not ADR_STATUS_RE.match(status):
         status = _adr_status(status)[0]
+        if status == "proposed" and re.search(r"supersed", raw_status, re.I):
+            status = ""  # a bare `superseded`: the body names the successor, below
+    if not status and re.search(r"supersed", raw_status, re.I):
+        sup = re.search(r"superseded\s+by\s*:?\s*\[?\s*(?:ADR[- ]?)?0*(\d{1,4})\b", re.sub(r"\s+", " ", body), re.I)
+        if sup:
+            status = f"superseded by {int(sup.group(1)):04d}"
+        else:
+            status = "deprecated"
+            notes.append("superseded, but no successor named: set to deprecated")
     if not status:
         status = "accepted"
         notes.append("no status line: set to accepted")
@@ -2142,6 +2193,27 @@ def decided_gaps(n: dict) -> list[str]:
                     f"## {name} holds decisions: record them as ADRs (`epic.py adr new --node {n['file']}`) "
                     "and link them from ## Decisions"
                 )
+        for sub in re.finditer(r"^###+\s+(.+?)\s*#*\s*$", body, re.M):
+            if DECIDED_RE.match(sub.group(1)):
+                rest = body[sub.end() :]
+                nxt = re.search(r"^#{2,}\s", rest, re.M)
+                part = rest[: nxt.start()] if nxt else rest
+                if part.strip() and not re.search(r"\]\([^)]*adr/\d{4}", part):
+                    out.append(
+                        f"## {name} has a ### {sub.group(1)} subsection: record its decisions as ADRs and link "
+                        "them from ## Decisions"
+                    )
+        for bold in re.finditer(r"^\s*[-*]?\s*\*\*([^*]+?)\*\*", body, re.M):
+            label = bold.group(1).strip().rstrip(":").strip()
+            if DECIDED_RE.match(label) and name.lower() != "decisions":
+                rest = body[bold.end() :]
+                nxt = re.search(r"^(?:#{2,}\s|\s*[-*]?\s*\*\*[^*]+\*\*)", rest, re.M)
+                part = rest[: nxt.start()] if nxt else rest
+                if not re.search(r"\]\([^)]*adr/\d{4}", part):
+                    out.append(
+                        f'## {name} has a bold "{label}" line: record its decisions as ADRs and link them '
+                        "from ## Decisions"
+                    )
         if name.lower() == "decisions" and body.strip():
             for line in body.strip().splitlines():
                 if line.strip() and not re.search(r"\]\([^)]*adr/\d{4}[^)]*\)", line) and not line.startswith(" "):
