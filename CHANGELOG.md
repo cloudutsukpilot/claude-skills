@@ -2,6 +2,16 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.17.0 — 2026-12-01
+
+Intake's questions come with answers to pick from.
+
+- A NEEDS-INFO `## Questions` entry is the question, then `- Options: …` and `- Recommended: <answer>. <why>`, so
+  the user (or portfolio-map's *Answer…*, which pre-fills the recommendation) can accept it in one step. The
+  section still starts each question with `N.`, so readers that count or quote questions are unchanged.
+- Intake treats answers in the feature itself as answers: in its body, or in a `## Comments` entry that answers its
+  earlier questions (portfolio-map writes one headed "Answers to intake's questions"), and doesn't ask them again.
+
 ## project-manager 0.3.4 — 2026-11-30
 
 Five fixes from job-hunter-agent's ADR clean-up (#165):
