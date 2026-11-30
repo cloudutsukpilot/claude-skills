@@ -60,8 +60,10 @@ line, and nothing else:
 
 `E adr new --title T --status accepted --node epic/30-jira/PHASE.md` writes the ADR (with a Related link back to the
 phase), adds the line to the node's `## Decisions` and rewrites the index. `E gaps` flags a phase or the Epic that
-keeps decisions in a section of its own (`## Decided`, `## Design decisions` …) or a `## Decisions` line that is not
-an ADR link.
+keeps decisions in a section of its own (`## Decided`, `## Design decisions` …), a `### Decisions` subsection or a
+bold `**Decisions (date):**` line inside another section with no ADR link under it, or a `## Decisions` line that is
+not an ADR link. The ADR's slug is at most seven words of its title, cut at the title's first `:`, `;`, `,`, dash or
+bracket when the title is longer.
 
 ## Commands
 
@@ -69,10 +71,10 @@ an ADR link.
 |---|---|
 | `E adr list` | id, status, date, title of each ADR |
 | `E adr check` | the format rules, the index, links between ADRs, and a leftover `docs/decisions/` |
-| `E adr index` | rewrite `docs/adr/README.md`'s table (keeps the intro) and add `template.md` when missing |
+| `E adr index` | rewrite `docs/adr/README.md`'s table (keeps the intro, and a note written after a title or status by hand, such as `(amends 0005)`, while that title or status is unchanged) and add `template.md` when missing |
 | `E adr new --title T [--status S] [--decider L] [--related a,b] [--date D] [--node FILE]` | the next ADR, linked from FILE |
 | `E adr migrate [--login L]` | `docs/decisions/` → `docs/adr/` with `git mv`: numbers kept, status lines in the text turned into front matter, `# NNNN. Title`, section names normalised and put in order, missing *Considered options* / *Consequences* added as a stub that says so, the index written, and every link in the repo to the old folder fixed. It prints what needs a hand (a record with no Context or Decision) |
-| `E adr fix [--login L]` | the same conversion, in place, for files already in `docs/adr/` that fail the check |
+| `E adr fix [--login L]` | the same conversion, in place, for files already in `docs/adr/` that fail the check (a bare `superseded` becomes `superseded by NNNN` from the body's "Superseded by ADR NNNN", else `deprecated` with a note) |
 
 ## In setup (an onboarded repo)
 

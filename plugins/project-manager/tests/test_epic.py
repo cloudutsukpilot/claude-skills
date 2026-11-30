@@ -823,6 +823,72 @@ class EpicTest(unittest.TestCase):
         self.assertLess(text.index("## Considered options"), text.index("## Consequences"))
         self.assertEqual(run(*self.r, "adr", "check")[0], 0)
 
+    def test_c1_adr_fix_bare_superseded_takes_the_successor_from_the_body(self):
+        d = self.repo / "docs" / "adr"
+        d.mkdir(parents=True)
+        body = (
+            "\n# 0013. Guest pages\n\nAmends [ADR 0005](0005-x.md). Superseded by\n"
+            "[ADR 0023](0023-y.md): only as a fallback.\n\n"
+        )
+        (d / "0013-guest.md").write_text(
+            '---\nid: "0013"\ntitle: Guest pages\nstatus: superseded\ndate: 2026-10-28\n---\n'
+            + body
+            + "## Context\nc\n"
+        )
+        (d / "0014-gone.md").write_text("# 0014. Gone\n\n**Status:** Superseded\n\n## Context\nc\n\n## Decision\nd\n")
+        rep = epic.adr_fix(self.repo, "octo")
+        self.assertIn("status: superseded by 0023", (d / "0013-guest.md").read_text())
+        self.assertIn("status: deprecated", (d / "0014-gone.md").read_text())
+        self.assertIn("no successor named", " ".join(rep["notes"]["0014-gone.md"]))
+
+    def test_c3_gaps_finds_decisions_subsections_and_bold_lines(self):
+        p = self.repo / "epic" / "00-foundations" / "PHASE.md"
+        p.write_text(
+            p.read_text().replace(
+                "## Done when",
+                "## Notes\nText.\n\n### Decisions\n- Use a queue.\n\n**Decisions (2026-10-28):**\n\n"
+                "| Choice | Why |\n|---|---|\n| a | b |\n\n## Done when",
+            )
+        )
+        out = run(*self.r, "gaps")[1]
+        self.assertIn("has a ### Decisions subsection", out)
+        self.assertIn('has a bold "Decisions (2026-10-28)" line', out)
+        linked = (
+            p.read_text()
+            .replace("- Use a queue.", "- [ADR 0001](../../docs/adr/0001-q.md)")
+            .replace("| a | b |", "| a | [ADR 0002](../../docs/adr/0002-b.md) |")
+        )
+        p.write_text(linked)
+        out = run(*self.r, "gaps")[1]
+        self.assertNotIn("### Decisions subsection", out)
+        self.assertNotIn("bold", out)
+
+    def test_c4_adr_slug_ends_at_a_clause_break(self):
+        self.assertEqual(
+            epic.slugify("Questions with no approved answer: the model drafts them for review", 7),
+            "questions-with-no-approved-answer",
+        )
+        self.assertEqual(
+            epic.slugify("Deployed on the homelab platform cluster behind Keycloak", 7),
+            "deployed-on-the-homelab-platform-cluster",
+        )
+        self.assertEqual(epic.slugify("Jobs are pulled, not pushed", 7), "jobs-are-pulled-not-pushed")  # no cut needed
+
+    def test_c5_adr_index_keeps_hand_notes_while_the_value_holds(self):
+        run(*self.r, "adr", "new", "--title", "First", "--date", "2026-11-01")
+        run(*self.r, "adr", "new", "--title", "Second", "--date", "2026-11-02")
+        idx = self.repo / "docs" / "adr" / "README.md"
+        idx.write_text(
+            idx.read_text()
+            .replace("| First | proposed |", "| First (amends 0005) | proposed (in part) |")
+            .replace("| Second | proposed |", "| Second (note) | accepted (since 2026-11-03) |")
+        )
+        run(*self.r, "adr", "index")
+        text = idx.read_text()
+        self.assertIn("| [0001](0001-first.md) | First (amends 0005) | proposed (in part) | 2026-11-01 |", text)
+        # the status changed (the file says proposed): its note goes, the title's stays
+        self.assertIn("| [0002](0002-second.md) | Second (note) | proposed | 2026-11-02 |", text)
+
     def test_b16_inventory_phase(self):
         (self.repo / "docs" / "features").mkdir()
         (self.repo / "docs" / "features" / "005-old-feature.md").write_text(V1_FEATURE)  # phase: plan/3

@@ -2,6 +2,23 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## project-manager 0.3.4 — 2026-11-30
+
+Five fixes from job-hunter-agent's ADR clean-up (#165):
+
+- `adr fix` keeps a superseded ADR superseded. A bare `status: superseded`, or a `**Status:** Superseded` line,
+  becomes `superseded by NNNN` from the body's "Superseded by [ADR NNNN]". When the body names no successor, it
+  becomes `deprecated` with a note. Before, it quietly became `proposed`.
+- `gaps` finds decisions kept under a `### Decisions` subsection or a bold `**Decisions (date):**` line inside another
+  section when no ADR link follows. Before, only `##` sections were checked.
+- `adr new` slugs stop at the title's first clause break (`:`, `;`, `,`, a dash or a bracket) when the title is longer
+  than the slug's seven words. More prepositions, determiners and pronouns are trimmed from the end (`behind`, `no`,
+  `each` …): `0039-deployed-on-the-homelab-platform-cluster`, `0040-questions-with-no-approved-answer`.
+- `adr index` keeps a note written by hand after a title or status in the index (`Title (amends 0005)`, `accepted
+  (in part)`) while that title or status is unchanged. A changed value drops its note.
+- `plugins/project-manager/.claude-plugin/plugin.json` is in the repo, at the marketplace's version. A local exclude
+  rule had kept it out, so the copy on disk still said 0.3.2.
+
 ## software-factory 0.16.0 — 2026-11-30
 
 The owner's approval from portfolio-map's board (homelab-gitops ADR 0132): a task dragged to *Ready* there is built
