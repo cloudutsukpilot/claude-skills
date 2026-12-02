@@ -31,7 +31,7 @@ to the conflict hunks wherever you can, because anything beyond them sends the P
 
 ## Resolve each file
 
-`cd <worktree> && git status` lists the conflicted files; `git diff` shows the open hunks.
+`git -C <worktree> status` lists the conflicted files; `git -C <worktree> diff` shows the open hunks.
 
 For each file, work out **what each side meant**, not just what text it has:
 

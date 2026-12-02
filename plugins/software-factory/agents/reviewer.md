@@ -18,7 +18,7 @@ first. Your prompt names the lens after the paths line (`Lens: security`). You w
 4. `<job folder>/spec.md`, `build.md`, `round-<N>/checks.md` (the gate already passed: don't re-run
    the whole suite) and `round-<N>/qa.md` when it exists (QA already exercised every acceptance
    criterion: don't repeat it, but say so if its evidence doesn't show what it claims).
-5. The change: `cd <worktree> && git log --oneline <Base>..HEAD && git diff <Base>...HEAD`. Read
+5. The change: `git -C <worktree> log --oneline <Base>..HEAD && git -C <worktree> diff <Base>...HEAD`. Read
    changed files in full where the diff isn't enough.
 6. From round 2 on, your own `round-<N-1>/review-<lens>.md`: check each finding was fixed.
 7. `<job folder>/resolve.md` when it exists: the resolver merged the base into the branch and resolved
