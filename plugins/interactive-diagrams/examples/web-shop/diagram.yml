@@ -160,25 +160,44 @@ nodes:
           how: "An OpenTelemetry collector receiving OTLP from every app."
           api: "Planned: `otel.shop.svc:4317`"
 
-  - id: payments
-    label: Payments
-    icon: key
+  - id: payvendor
+    label: Payment provider
+    sub: SaaS
+    icon: cloud
     status: external
     facts:
-      summary: "A card payment provider: the shop never stores card numbers."
-      how: "The API creates a payment over HTTPS with an API key; the provider calls back with a webhook."
-      url: {Docs: "https://payments.example"}
-      api: "`https://api.payments.example/v1`"
+      summary: "The card payment company's hosted platform; the shop only calls its API."
+      how: "Runs outside the shop's cloud; reached over the internet with TLS."
+      url: {Site: "https://payments.example"}
+    children:
+      - id: payments
+        label: Payments
+        icon: key
+        status: external
+        facts:
+          summary: "A card payment provider: the shop never stores card numbers."
+          how: "The API creates a payment over HTTPS with an API key; the provider calls back with a webhook."
+          url: {Docs: "https://payments.example"}
+          api: "`https://api.payments.example/v1`"
 
-  - id: mail
-    label: Email service
-    icon: mail
+  - id: mailvendor
+    label: Email provider
+    sub: SaaS
+    icon: cloud
     status: external
     facts:
-      summary: "Sends order confirmations so the shop doesn't run a mail server."
-      how: "The worker posts each message to its HTTPS API with an API key."
-      api: "`https://api.mail.example/v3/send`"
-
+      summary: "The email company's hosted platform; the shop only calls its API."
+      how: "Runs outside the shop's cloud; reached over the internet with TLS."
+      url: {Site: "https://mail.example"}
+    children:
+      - id: mail
+        label: Email service
+        icon: mail
+        status: external
+        facts:
+          summary: "Sends order confirmations so the shop doesn't run a mail server."
+          how: "The worker posts each message to its HTTPS API with an API key."
+          api: "`https://api.mail.example/v3/send`"
 edges:
   - {id: c_cdn, from: customer, to: cdn, proto: HTTPS, port: 443, label: browse, why: "Always on: every page, image and API call from a shopper enters here.", certs: pub-shop}
   - {id: cdn_ing, from: cdn, to: ingress, proto: HTTPS, port: 443, label: cache miss, why: "On a cache miss or any API call, the CDN forwards the request to the cluster.", certs: pub-origin}

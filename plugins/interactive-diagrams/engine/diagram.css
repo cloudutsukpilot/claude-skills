@@ -371,6 +371,21 @@
   stroke-width: 2.6;
 }
 
+.dgm.is-focus .dgm-link,
+.dgm.is-focus .dgm-pill,
+.dgm.is-focus .dgm-link-label {
+  transition: opacity 0.25s ease;
+}
+.dgm.is-focus .dgm-link:not(.is-now):not(.is-hot),
+.dgm.is-focus .dgm-pill:not(.is-now),
+.dgm.is-focus .dgm-link-label:not(.is-now) {
+  opacity: 0.08;
+}
+.dgm.is-focus .dgm-link.is-now .dgm-link-line {
+  stroke: var(--dgm-e, var(--dgm-ink));
+  stroke-width: 2.6;
+}
+
 .dgm-link-trail {
   fill: none;
   stroke: var(--dgm-e, var(--dgm-accent));

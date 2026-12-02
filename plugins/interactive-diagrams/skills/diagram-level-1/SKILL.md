@@ -42,6 +42,11 @@ Follow `PLUGIN/reference/structure.md`: a C4-style tree (level 0 = 3 to 9 compon
 `facts` on every component, arrows between the deepest components with `why`, `proto` and `port`.
 Default ports: `PLUGIN/reference/protocols-ports.md`.
 
+**Hosting:** group every component by where it is hosted ("Group by where it is hosted" in
+`PLUGIN/reference/structure.md`): cloud provider → its services and clusters → cluster control plane
+and one group per namespace → pod; one group per SaaS vendor; on-prem in its own group; only people at
+the top level on their own.
+
 **Shape:** plan a rectangle, not a strip ("Shape" in `PLUGIN/reference/structure.md`): place groups
 by their open size, stack big sibling groups with `direction: down`, wrap a top row of more than about
 four with `wrap: true`, and grid a fan-out with `arrange: flow`, `cols: 2`.

@@ -86,6 +86,11 @@ Rules:
 - **The packet rests on its target.** Once a packet reaches the end of its hop it stays there for 2
   seconds (at 1x; the speed button shortens it), breathing softly, so a reader can press it and
   inspect it; then the next hop starts. A step with many hops takes 2 seconds more per hop.
+- **Only the current path is clear.** While a step shows, its own arrows, protocol pills and labels
+  stay at full strength (drawn a little thicker) and every other arrow, pill and label, including the
+  ones earlier steps travelled, fades to a faint trace, so the reader follows one path at a time.
+  Components are not faded. When the use case ends or is closed, the wiring comes back. Set
+  `focus: false` at the top level to keep every arrow visible while a use case plays.
 - **Drag lock.** The hand at the foot of the sidebar (or `drag_lock: true` at the top level) keeps the
   view where the reader put it: dragging and the arrow keys stop panning, and use cases stop moving the
   camera to each step and to the outcome, so packets travel across the view as framed. Zoom (the

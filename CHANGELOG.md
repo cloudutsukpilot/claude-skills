@@ -2,6 +2,24 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.14.0 — 2026-12-03
+
+While a use case plays, the reader sees one path at a time, and components are grouped by where they are hosted.
+
+- During each step only that step's arrows, protocol pills and labels stay clear (and a little thicker); every
+  other arrow, pill and label, including the ones earlier steps travelled, fades to a faint trace (8 %).
+  Components keep their look. The wiring comes back when the use case ends or is closed. Hovering a faded arrow
+  still shows it and its card.
+- Components are grouped by where they are hosted. `structure.md` spells it out: a cloud provider holds its
+  services, its identity service and its clusters; a cluster holds a control-plane group and one group per
+  namespace; code in one pod stays inside that pod's group; each SaaS vendor (GitHub, JFrog …) gets a group; on-prem
+  has its own; only people stand alone at the top level. `validate.py` warns about any other top-level component
+  that is not a group (process maps with `arrange: flow` or bands are exempt), and the three skills point to it.
+- `focus: false` at the top level keeps the old behaviour (every arrow visible while a use case plays);
+  `validate.py` checks it is true or false.
+- `preview.cjs` checks it on the step it already plays: the step's arrows are clear and every other arrow, pill
+  and label is faded. `stories.md`, `data-format.md` and the level-3 skill describe it.
+
 ## interactive-diagrams 1.13.0 — 2026-12-03
 
 Diagrams keep a rectangle's shape instead of spreading into a wide strip.

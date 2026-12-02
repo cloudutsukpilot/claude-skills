@@ -27,6 +27,7 @@ diagram only uses level-1 keys.
 | `scenarios` | 3 | Use cases `[{id, title, summary?, modes?, steps}]` |
 | `loop` | 3 | `true`: Play repeats the selected use case instead of stopping after its last step |
 | `details` | 3 | `true`: open with the Details box ticked, so the step card shows each step's `detail` (the reader's own choice, once made, wins) |
+| `focus` | 3 | Default on: while a use-case step shows, only its own arrows, pills and labels stay clear and the rest fade to a trace. `false` keeps every arrow visible |
 | `lock` | 3 | `true`: open in lock mode, so use cases play on the reader's layout without opening or closing components (the padlock in the player toggles it) |
 | `tour` | 3 | Legacy single story `{title, modes?, steps}`; counts as one use case |
 | `map` | 3 | Geo backdrop `{name: world, lon: [w, e], lat: [n, s], width, height}` |
