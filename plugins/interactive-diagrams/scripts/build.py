@@ -2,6 +2,11 @@
 """Build a diagram YAML file into one self-contained HTML page (engine, styles and data inlined).
 
   python3 build.py diagrams/<name>/diagram.yml [-o diagrams/<name>/index.html] [--title TEXT] [--no-validate]
+                   [--layout PATH | --no-layout]
+
+Hand placement: when layout.yml sits next to diagram.yml (or <stem>.layout.yml next to <stem>.yml), its
+positions and sizes are merged into the page as `placement`, so the diagram opens as it was arranged
+(reference/data-format.md, "Hand placement"). --no-layout builds the automatic layout instead.
 
 The page needs a network connection for two things only: ELK (the layout library, loaded from jsDelivr
 when the diagram first draws) and Font Awesome (toolbar icons, from cdnjs). Everything else is inside
@@ -30,6 +35,11 @@ PLUGIN = Path(__file__).resolve().parent.parent
 ENGINE = PLUGIN / "engine"
 SIMPLE_ICONS = "https://cdn.jsdelivr.net/npm/simple-icons@13.21.0/icons/{}.svg"
 FONT_AWESOME = "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"
+
+
+def layout_path(path):
+    """The hand placement file that belongs to a diagram YAML file: layout.yml or <stem>.layout.yml."""
+    return path.with_name("layout.yml" if path.stem == "diagram" else f"{path.stem}.layout.yml")
 
 
 def diagram_name(path):
@@ -147,16 +157,27 @@ def main():
     ap.add_argument("-o", "--out", type=Path, help="output .html (default: index.html next to diagram.yml, else <name>.html)")
     ap.add_argument("--title", help="page title (default: the diagram's title)")
     ap.add_argument("--no-validate", action="store_true", help="skip validate.py")
+    ap.add_argument("--layout", type=Path, help="hand placement file (default: layout.yml next to the diagram, if any)")
+    ap.add_argument("--no-layout", action="store_true", help="ignore the hand placement file: automatic layout")
     a = ap.parse_args()
 
+    lay = None if a.no_layout else (a.layout or layout_path(a.yaml))
+    if lay and not lay.is_file():
+        if a.layout:
+            sys.exit(f"ERROR layout file {a.layout} not found")
+        lay = None
+
     if not a.no_validate:
-        r = subprocess.run([sys.executable, str(PLUGIN / "scripts/validate.py"), str(a.yaml)])
+        r = subprocess.run([sys.executable, str(PLUGIN / "scripts/validate.py"), str(a.yaml), *(["--layout", str(lay)] if lay else ["--no-layout"])])
         if r.returncode:
             sys.exit("Not built: fix the validation errors above (or pass --no-validate).")
 
     data = yaml.safe_load(a.yaml.read_text())
     name = diagram_name(a.yaml)
     resolve_icons(data.get("nodes"), a.yaml.parent.resolve())
+    if lay:
+        placement = yaml.safe_load(lay.read_text()) or {}
+        data["placement"] = {k: placement[k] for k in ("containers", "sizes") if placement.get(k)}
     out = a.out or a.yaml.with_name("index.html" if a.yaml.stem == "diagram" else f"{a.yaml.stem}.html")
 
     page = (ENGINE / "template.html").read_text()
@@ -170,7 +191,7 @@ def main():
     }.items():
         page = page.replace("{{" + key + "}}", value)
     out.write_text(page)
-    print(f"Built {out} ({out.stat().st_size // 1024} KB, id dgm-{name})")
+    print(f"Built {out} ({out.stat().st_size // 1024} KB, id dgm-{name}{f', placement from {lay.name}' if lay else ''})")
 
 
 if __name__ == "__main__":

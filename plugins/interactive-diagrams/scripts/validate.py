@@ -5,13 +5,16 @@ Structural checks only: layout is computed in the browser by ELK, so overlaps an
 checked by scripts/preview.cjs. Icons, colours, kinds, protocols and card names are read from
 engine/diagram.js, so this file cannot drift from the engine.
 
-  python3 validate.py diagrams/<name>/diagram.yml [--level 1|2|3]
+  python3 validate.py diagrams/<name>/diagram.yml [--level 1|2|3] [--layout PATH | --no-layout]
 
 --level is the skill tier the diagram is written for (default: detected from the features it uses):
   1  structure: components, levels, arrows with why, proto and port
   2  + connections: certificates on every arrow, view tabs, exchange cards
   3  + stories: use cases (scenarios) with paths and outcomes, geo map
 A level-1 diagram is not warned about missing certificates; a level-3 diagram must have use cases.
+
+The hand placement file (layout.yml next to diagram.yml, or <stem>.layout.yml) is checked too when it
+exists: every container and component it names must still exist, and positions and sizes must be numbers.
 
 Exit code 1 if there are errors.
 """
@@ -723,10 +726,90 @@ def validate(data, path, level=None):
     return errors, warns
 
 
+def layout_path(path):
+    """The hand placement file that belongs to a diagram YAML file: layout.yml or <stem>.layout.yml."""
+    path = Path(path)
+    return path.with_name("layout.yml" if path.stem == "diagram" else f"{path.stem}.layout.yml")
+
+
+def num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def validate_placement(placement, data, name="layout.yml"):
+    """Check a hand placement file (written by the studio) against the diagram it belongs to."""
+    errors, warns = [], []
+    E, W = errors.append, warns.append
+    if not isinstance(placement, dict):
+        return [f"{name}: must be a mapping with `containers` and/or `sizes`"], warns
+    unknown = set(placement) - {"version", "containers", "sizes"}
+    if unknown:
+        E(f"{name}: unknown key(s) {', '.join(sorted(unknown))} (expected version, containers, sizes)")
+    if placement.get("version", 1) != 1:
+        E(f"{name}: `version` must be 1")
+    nodes, kids = {}, {"__root": [n.get("id") for n in data.get("nodes") or [] if isinstance(n, dict)]}
+
+    def walk(ns):
+        for n in ns or []:
+            if not isinstance(n, dict):
+                continue
+            nodes[n.get("id")] = n
+            if n.get("children"):
+                kids[n["id"]] = [c.get("id") for c in n["children"] if isinstance(c, dict)]
+                walk(n["children"])
+
+    walk(data.get("nodes"))
+    if data.get("layout") == "auto" or data.get("map"):
+        W(f"{name}: hand placement only applies to the stable layout (not `layout: auto` or a `map:`); it is ignored")
+    containers = placement.get("containers") or {}
+    if not isinstance(containers, dict):
+        E(f"{name}: `containers` must map a container id (`__root` or a group) to its children's positions")
+        containers = {}
+    for cid, pins in containers.items():
+        if cid not in kids:
+            E(f"{name}: container `{cid}` is not `__root` or a component with children (renamed or removed?); run the studio again or delete it")
+            continue
+        if not isinstance(pins, dict):
+            E(f"{name}: `{cid}` must map child ids to {{x, y}}")
+            continue
+        for kid, p in pins.items():
+            if kid not in kids[cid]:
+                E(f"{name}: `{kid}` is not a child of `{cid}` (moved, renamed or removed?); delete it or arrange `{cid}` again")
+            elif not (isinstance(p, dict) and num(p.get("x")) and num(p.get("y"))):
+                E(f"{name}: `{cid}.{kid}` needs numeric `x` and `y`")
+        missing = [k for k in kids[cid] if k not in pins]
+        if missing:
+            W(f"{name}: `{cid}` has no position for {', '.join(missing)}; they go in a column to the right until arranged")
+        node = nodes.get(cid) or {}
+        if (node.get("arrange") if cid != "__root" else data.get("arrange")) == "flow" or (cid == "__root" and data.get("bands")):
+            W(f"{name}: `{cid}` is arranged by hand, so its `arrange: flow` / bands no longer place it")
+    sizes = placement.get("sizes") or {}
+    if not isinstance(sizes, dict):
+        E(f"{name}: `sizes` must map component ids to {{scale}} or {{w, h}}")
+        sizes = {}
+    for nid, sz in sizes.items():
+        if nid not in nodes:
+            E(f"{name}: size for unknown component `{nid}`")
+            continue
+        if not isinstance(sz, dict) or set(sz) - {"scale", "w", "h"}:
+            E(f"{name}: `sizes.{nid}` takes only `scale` (any component) and `w`, `h` (a group's open frame)")
+            continue
+        if "scale" in sz and not (num(sz["scale"]) and 0.5 <= sz["scale"] <= 3):
+            E(f"{name}: `sizes.{nid}.scale` must be a number from 0.5 to 3")
+        for key in ("w", "h"):
+            if key in sz and not (num(sz[key]) and sz[key] > 0):
+                E(f"{name}: `sizes.{nid}.{key}` must be a positive number")
+        if ("w" in sz or "h" in sz) and not nodes[nid].get("children"):
+            W(f"{name}: `sizes.{nid}` has w/h but `{nid}` has no children; only an open group's frame uses them (use `scale`)")
+    return errors, warns
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("path")
     ap.add_argument("--level", type=int, choices=(1, 2, 3))
+    ap.add_argument("--layout", help="hand placement file to check (default: layout.yml next to the diagram, if any)")
+    ap.add_argument("--no-layout", action="store_true", help="don't check a hand placement file")
     a = ap.parse_args()
     path = a.path
     try:
@@ -740,6 +823,19 @@ def main():
     level = a.level or detect_level(data)
     print(f"Level {level}{'' if a.level else ' (detected)'}")
     errors, warns = validate(data, path, level)
+    lay = None if a.no_layout else Path(a.layout) if a.layout else layout_path(path)
+    if lay and lay.is_file() and isinstance(data, dict):
+        try:
+            placement = yaml.safe_load(lay.read_text())
+        except yaml.YAMLError as err:
+            placement, _ = None, errors.append(f"{lay.name}: not valid YAML: {str(err).splitlines()[0][:200]}")
+        if placement is not None:
+            le, lw = validate_placement(placement, data, lay.name)
+            errors += le
+            warns += lw
+            print(f"Hand placement: {lay}")
+    elif a.layout:
+        errors.append(f"layout file {a.layout} not found")
     for w in warns:
         print(f"WARN  {w}")
     for e in errors:
