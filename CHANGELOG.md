@@ -2,6 +2,20 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.13.0 — 2026-12-03
+
+Diagrams keep a rectangle's shape instead of spreading into a wide strip.
+
+- `preview.cjs` measures every level's drawn extent (groups and components) and prints its shape. From level 1
+  (or the start level) down to the deepest level, width ÷ height must stay between 0.5 and 2.0, or the preview
+  fails; level 0 only gets a note. The failure line says which way to fix it.
+- `reference/structure.md` has a new "Shape" section: place groups by their open size, stack big sibling groups
+  with `direction: down`, wrap a long top row with `wrap: true` and `aspect`, grid a fan-out with
+  `arrange: flow` and `cols: 2`, then measure and adjust. The three skills point to it in their Model and Check
+  steps, and `workflow.md` and `data-format.md` explain the shape line, `wrap`/`aspect`, and that top-level
+  `arrange: flow` turns every group into rows.
+- The web-shop example stacks its edge, apps and data tiers, so it passes the new check (4.8 → 1.2 at level 1).
+
 ## software-factory 0.17.0 — 2026-12-01
 
 Intake's questions come with answers to pick from.

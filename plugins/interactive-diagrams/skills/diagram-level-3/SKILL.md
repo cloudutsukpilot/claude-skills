@@ -49,6 +49,10 @@ inspector, record what 1 to 3 hops per use case carry (`packets` on the step: `l
 placeholders for every token or key. Add any arrow a real hop needs; never let a packet jump. Set `lock: true` when the use
 cases should play on the start level without opening groups (the reader can toggle the padlock).
 
+**Shape:** plan a rectangle, not a strip ("Shape" in `PLUGIN/reference/structure.md`): place groups
+by their open size, stack big sibling groups with `direction: down`, wrap a top row of more than about
+four with `wrap: true`, and grid a fan-out with `arrange: flow`, `cols: 2`.
+
 ## 3. Write
 
 New diagram: copy `PLUGIN/templates/level-3.yml` to `diagrams/<name>/diagram.yml` and replace every
@@ -74,6 +78,8 @@ description readable), `step-locked.png` (lock mode: the same packet on the
 reader's layout, nothing opened), `inspector.png` (the packet inspector's layers),
 `inspector-content.png` (a recorded packet's message and payload), `step-grouped.png` (lock mode:
 consecutive steps inside one closed component on one card, when the layout has any) and `outcome.png`.
+The preview also prints each level's shape: from level 1 down, width ÷ height must stay between 0.5 and
+2.0 (it fails otherwise); fix the layout keys above, rebuild and check again.
 
 ## 7. Report
 
