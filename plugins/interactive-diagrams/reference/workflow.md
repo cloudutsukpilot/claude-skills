@@ -68,10 +68,16 @@ CHROME=$CHROME node "$PLUGIN/scripts/preview.cjs" --url "file://$PWD/diagrams/<n
 light, dark and phone views: layout at every level with no overlapping components, expand on click
 (with the stable layout: the opened component stays put on screen, the others stay on their side of it,
 and closing it puts every component back),
+every level's shape (width ÷ height between 0.5 and 2.0, so the diagram is a rectangle, not a strip),
 the hover card, the component panel, the arrow panel (exchange first, certificates below), view tabs,
 the sidebar (Levels, Views and Use cases menus that fold, the zoom buttons at its foot, folding the
 whole sidebar, which opens folded and unfolds in fullscreen), zoom, the zoom lock and the drag lock, the start level, the player box (opened by a use case, closed by its button, gone after the end) and the use cases,
 fullscreen (the diagram in view) and no script errors. It exits 1 on any failure.
+
+Every level's line also gives its **shape** (`width ÷ height`); from level 1 down it must stay between
+0.5 and 2.0, or the preview fails. Fix a wide diagram as in "Shape" in [structure.md](structure.md):
+stack the big sibling groups (`direction: down`), wrap the top row (`wrap: true`), grid a fan-out
+(`arrange: flow`, `cols: 2`).
 
 Read at least `light-desktop-level1.png`, the deepest level, `panel.png` and `card.png`; at level 2
 also `edge-panel.png` and the `view-*.png` files; at level 3 also `player-open.png`, `step-next.png`, `step-details.png`, `step-locked.png` and `outcome.png`. `sidebar.png` and `collapsed.png` show the sidebar open and folded.

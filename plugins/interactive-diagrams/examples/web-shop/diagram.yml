@@ -53,6 +53,7 @@ nodes:
       api: "None of its own: a browser on `https://shop.example.com`"
 
   - id: shop
+    direction: down        # edge, apps and data stack, so the open shop is a column, not a strip
     label: Shop platform
     icon: cluster
     status: built

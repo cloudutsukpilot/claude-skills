@@ -12,9 +12,9 @@ diagram only uses level-1 keys.
 | `level` | 1 | Level shown on every load (default 1) |
 | `levels` | 1 | Names for the level buttons, Level 0 first: `[Context, Containers, Components]` |
 | `direction` | 1 | Root flow, default `right`; per group `direction: down` |
-| `arrange`, `cols` | 1 | `arrange: flow` places every container's children in rows, left to right then top to bottom, in the order written (stable layout only); `cols` is the root row length (default: all in one row). Default `layered` (ELK) |
+| `arrange`, `cols` | 1 | `arrange: flow` at the top level places **every** container's children in rows (a group keeps arrow-based placement only with its own `arrange: layered`), left to right then top to bottom, in the order written (stable layout only); `cols` is the root row length (default: all in one row). Default `layered` (ELK) |
 | `bands`, `hubs` | 1 | With `arrange: flow`: horizontal swimlanes `[{id, label?, main?}]`, top to bottom (labelled ones are drawn on the top level, with a header column); `hubs: false` stops components with 3+ incoming siblings moving to their own band |
-| `wrap`, `aspect` | 1 | `wrap: true` wraps a long single chain into rows |
+| `wrap`, `aspect` | 1 | `wrap: true` lets ELK break a long top row into rows, still placing components by their arrows; `aspect` is the width ÷ height it aims for (default 1.6). The way to wrap the top level without turning every group into rows (see "Shape" in [structure.md](structure.md)) |
 | `layout` | 1 | `stable` (default): every component keeps its place when another opens or closes. `auto`: the whole diagram is laid out again on every change (the behaviour before 1.4) |
 | `min_zoom` | 1 | Opening zoom floor (default 0.62), so large diagrams open readable |
 | `zoom_lock` | 1 | `true`: open with the zoom locked at the opening zoom (the padlock at the foot of the sidebar toggles it). While locked, buttons, Ctrl + scroll, pinch and +/- don't zoom, and level changes, Fit and use cases only pan |

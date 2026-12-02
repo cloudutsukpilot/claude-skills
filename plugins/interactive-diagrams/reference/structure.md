@@ -41,6 +41,34 @@ containers → areas → services → components.
 - `id`: lowercase letters, digits, `-` and `_`. Keep `label` under about 28 characters; put the rest
   in `sub` (a second line) or in the facts.
 
+## 1a. Shape: a rectangle, not a strip
+
+Every level, and above all the deepest one with every group open, should read as a rectangle: drawn
+width ÷ height between **0.5 and 2.0** (a 16:9 screen is 1.78). `preview.cjs` measures it at every level
+and fails outside that range from level 1 (or the start level) down; level 0 only gets a note. Plan the
+shape in the model, before the first build:
+
+- **Place groups by their open size, not their closed size.** Closed, every group is one small box, so a
+  row of them looks fine at level 1. Each one grows around its center when it opens, and siblings in a
+  row add their **widths**, siblings in a column add their **heights**. Before writing a container,
+  estimate how wide and tall each child group gets with its children open.
+- **Stack the big sibling groups.** When two or more children of one container open into large boxes
+  (two namespaces in a cluster, two regions, two data stores with many children), give the container
+  `direction: down` so they sit one below the other. Example: a cluster with a *PF1 Backstage*
+  namespace and a *fax-intake* namespace side by side made the open diagram about 3.5 times as wide as
+  it was tall, and pushed the cloud services far from the people box on the left. Stacked (plus the
+  two steps below), the cloud services sit right next to the cluster and the diagram is about 1.3 to 1.
+- **Wrap a long top row.** When the top level is more than about four components in one row, set
+  `wrap: true` (with `aspect: 1.6`, the target ratio) at the top: ELK breaks the row into rows and still
+  places components by their arrows. Don't set top-level `arrange: flow` just to wrap: it switches every
+  group to rows as well, unless each group says `arrange: layered`.
+- **Grid a fan-out.** A group whose children are one source and three or more siblings it feeds (a
+  runtime and its parts, a gateway and its services) lays out as one long row; give it
+  `arrange: flow` and `cols: 2` (or 3) so it opens as a block.
+- **Check it, then adjust.** Build, run the preview, and read each level's `shape … width ÷ height`
+  line. Too wide: stack more siblings or wrap the top. Too tall (below 0.5): put stacked groups back
+  side by side, or raise `cols`. Change one container at a time and measure again.
+
 ## 2. Facts on every component
 
 **Every component has `status` and `facts`, leaves and groups alike.** The side panel shows them by

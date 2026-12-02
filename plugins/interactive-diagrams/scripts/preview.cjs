@@ -11,6 +11,8 @@
  * In dark desktop, light desktop and light phone views it checks: the diagram lays out (is-ready), no
  * script errors, full width, no foreign styling, no raw Markdown leaking into the page, and at every
  * level no two components overlap (pills on top of components are reported too). On light desktop it
+ * also checks every level's shape: the drawn width ÷ height stays between 0.5 and 2.0 from level 1 (or the
+ * start level) to the deepest level, so the diagram reads as a rectangle (level 0 only gets a note). It
  * also clicks through: expand a component, hover an arrow (protocol card), open a detail panel, zoom,
  * the start level, the sidebar (menus, buttons at its foot, folding), the zoom lock and (if the diagram
  * has one) the player and the tour. Screenshots: <view>-level<N>.png, card.png, panel.png, edge-panel.png,
@@ -36,6 +38,8 @@ const VIEWS = [
   { name: 'dark-desktop', scheme: 'dark', width: 1280 },
   { name: 'light-phone', scheme: 'light', width: 390 }
 ];
+// The shape every level must keep (drawn width ÷ height), so the diagram reads as a rectangle, not a strip.
+const ASPECT = [0.5, 2.0];
 const BLOCK = /googlesyndication|googletagmanager|google-analytics|doubleclick|giscus|adservice/;
 
 (async () => {
@@ -129,10 +133,25 @@ const BLOCK = /googlesyndication|googletagmanager|google-analytics|doubleclick|g
         });
         let pillHits = 0;
         for (const p of pills) for (const b of boxes) if (p.x < b.x + b.w - 4 && b.x + 4 < p.x + p.w && p.y < b.y + b.h - 4 && b.y + 4 < p.y + p.h) pillHits++;
-        return { leaves: boxes.length, groups: f.querySelectorAll('.dgm-group').length, links: f.querySelectorAll('.dgm-link').length, over, pillHits };
+        // The drawn extent of every group and component, in diagram units (arrows and pills excluded).
+        const ext = ['.dgm-groups', '.dgm-nodes'].map((q) => f.querySelector(q).getBBox()).filter((b) => b.width && b.height);
+        const x0 = Math.min(...ext.map((b) => b.x));
+        const y0 = Math.min(...ext.map((b) => b.y));
+        const w = Math.max(...ext.map((b) => b.x + b.width)) - x0;
+        const h = Math.max(...ext.map((b) => b.y + b.height)) - y0;
+        return { leaves: boxes.length, groups: f.querySelectorAll('.dgm-group').length, links: f.querySelectorAll('.dgm-link').length, over, pillHits, w, h };
       }, sel);
       check(r.over.length === 0, `level ${lvl}: ${r.leaves} components, ${r.groups} groups, ${r.links} arrows, no overlaps${r.over.length ? ` (overlap: ${r.over.slice(0, 5).join(', ')})` : ''}`);
       if (r.pillHits) note(`level ${lvl}: ${r.pillHits} protocol pill(s) touch a component`);
+      // Shape: from level 1 (or the start level, if deeper) to the deepest level, the drawn diagram stays
+      // a rectangle. Level 0, a handful of components in context, only gets a note.
+      if (v.interact && r.h > 0) {
+        const ratio = r.w / r.h;
+        const fits = ratio >= ASPECT[0] && ratio <= ASPECT[1];
+        const msg = `level ${lvl}: shape ${Math.round(r.w)} × ${Math.round(r.h)}, width ÷ height ${ratio.toFixed(2)} (keep ${ASPECT[0]} to ${ASPECT[1]}${fits ? '' : ratio > ASPECT[1] ? '; too wide: stack sibling groups with direction: down, or wrap: true at the top' : '; too tall: put stacked groups side by side'})`;
+        if (lvl >= Math.max(1, info.start)) check(fits, msg);
+        else note(msg);
+      }
       await fig.screenshot({ path: path.join(args.out, `${v.name}-level${lvl}.png`) });
     }
 

@@ -44,6 +44,10 @@ used by every arrow (or `{none: why}` / `{planned: …}`), `tls: true` where a h
 only to override the exchange, and 2 to 5 `views` for cross-cutting arrows (always-on streams between
 main components keep `main: true`).
 
+**Shape:** plan a rectangle, not a strip ("Shape" in `PLUGIN/reference/structure.md`): place groups
+by their open size, stack big sibling groups with `direction: down`, wrap a top row of more than about
+four with `wrap: true`, and grid a fan-out with `arrange: flow`, `cols: 2`.
+
 ## 3. Write
 
 New diagram: copy `PLUGIN/templates/level-2.yml` to `diagrams/<name>/diagram.yml` and replace every
@@ -63,6 +67,8 @@ warning (at level 2 every arrow without `certs` and every unused certificate is 
 Run `setup.sh` and `preview.cjs` as in `workflow.md` step 6. Read `light-desktop-level1.png`, the
 deepest level, `panel.png`, `card.png`, `edge-panel.png` (exchange first, certificates below) and each
 `view-*.png`.
+The preview also prints each level's shape: from level 1 down, width ÷ height must stay between 0.5 and
+2.0 (it fails otherwise); fix the layout keys above, rebuild and check again.
 
 ## 7. Report
 

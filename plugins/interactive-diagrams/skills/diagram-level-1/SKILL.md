@@ -42,6 +42,10 @@ Follow `PLUGIN/reference/structure.md`: a C4-style tree (level 0 = 3 to 9 compon
 `facts` on every component, arrows between the deepest components with `why`, `proto` and `port`.
 Default ports: `PLUGIN/reference/protocols-ports.md`.
 
+**Shape:** plan a rectangle, not a strip ("Shape" in `PLUGIN/reference/structure.md`): place groups
+by their open size, stack big sibling groups with `direction: down`, wrap a top row of more than about
+four with `wrap: true`, and grid a fan-out with `arrange: flow`, `cols: 2`.
+
 ## 3. Write
 
 Copy `PLUGIN/templates/level-1.yml` to `diagrams/<name>/diagram.yml` and replace every `<…>`. Keys:
@@ -60,6 +64,8 @@ warning.
 
 Run `setup.sh` and `preview.cjs` as in `workflow.md` step 6. Read `light-desktop-level1.png`, the
 deepest level's screenshot, `panel.png` and `card.png`; fix overlaps or crowded levels and rebuild.
+The preview also prints each level's shape: from level 1 down, width ÷ height must stay between 0.5 and
+2.0 (it fails otherwise); fix the layout keys above, rebuild and check again.
 
 ## 7. Report
 
