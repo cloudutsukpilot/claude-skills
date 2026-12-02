@@ -51,6 +51,10 @@ python3 "$PLUGIN/scripts/build.py" diagrams/<name>/diagram.yml      # → diagra
 It validates first and refuses to build on errors. The page works offline except for ELK (layout,
 from jsDelivr) and Font Awesome (sidebar and player icons, from cdnjs).
 
+If `diagrams/<name>/layout.yml` exists (the owner's hand placement), the build uses its positions and
+sizes; see "Hand placement" in [data-format.md](data-format.md). Never delete or rewrite it when the
+content changes: a new component is placed beside the arranged ones and `validate.py` names it.
+
 **Embedding** in a site (Jekyll, Hugo, MkDocs, Docusaurus, a wiki): copy `index.html` into the site's
 static files and embed it with
 `<iframe src="/diagrams/<name>/index.html" style="width:100%;height:860px;border:0" loading="lazy"></iframe>`.
