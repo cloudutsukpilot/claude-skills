@@ -15,7 +15,8 @@
  * start level) to the deepest level, so the diagram reads as a rectangle (level 0 only gets a note). It
  * also clicks through: expand a component, hover an arrow (protocol card), open a detail panel, zoom,
  * the start level, the sidebar (menus, buttons at its foot, folding), the zoom lock and (if the diagram
- * has one) the player and the tour. Screenshots: <view>-level<N>.png, card.png, panel.png, edge-panel.png,
+ * has one) the player and the tour; while a use-case step plays, only that step's arrows, pills and labels
+ * stay clear and the rest fade (unless the diagram sets `focus: false`). Screenshots: <view>-level<N>.png, card.png, panel.png, edge-panel.png,
  * expanded.png, sidebar.png, zoom-locked.png, player-open.png, tour.png, collapsed.png. Exit code 1 if
  * any check fails.
  */
@@ -395,7 +396,7 @@ const BLOCK = /googlesyndication|googletagmanager|google-analytics|doubleclick|g
         const during = await openGroups();
         const hidden = await page.$$eval(`${sel} .is-faded`, (x) => x.length);
         const tabOn = await page.$eval(`${sel} .dgm-vtab.is-on`, (b) => b.dataset.view).catch(() => null);
-        check(hidden === 0 && (tabOn === '*' || !tabs.length), `while a use case runs Show all is on and nothing is faded (${hidden} faded, tab ${tabOn})`);
+        check(hidden === 0 && (tabOn === '*' || !tabs.length), `while a use case runs Show all is on and no view tab fades anything (${hidden} faded by a view, tab ${tabOn})`);
         await ctl('prev');
         await page.waitForTimeout(1500);
         const after = await openGroups();
@@ -524,6 +525,29 @@ const BLOCK = /googlesyndication|googletagmanager|google-analytics|doubleclick|g
           .then(() => true, () => false);
         check(stepped, 'Next animates the step (a packet travels its arrow)');
         await fig.screenshot({ path: path.join(args.out, 'step-next.png') });
+        // Focus: only the step's own arrows, pills and labels stay clear; the rest fade to a trace.
+        if (!(await page.$eval(sel, (f) => (JSON.parse(f.querySelector('.dgm-data').textContent).focus === false)))) {
+          await page.waitForTimeout(400);
+          const fx = await page.$eval(sel, (f) => {
+            const op = (el) => parseFloat(getComputedStyle(el).opacity);
+            const links = [...f.querySelectorAll('.dgm-link')];
+            const now = links.filter((l) => l.classList.contains('is-now'));
+            const rest = links.filter((l) => !l.classList.contains('is-now') && !l.classList.contains('is-hot'));
+            const pills = [...f.querySelectorAll('.dgm-pill:not(.is-now), .dgm-link-label:not(.is-now)')];
+            return {
+              on: f.classList.contains('is-focus'),
+              now: now.length,
+              clear: now.every((l) => op(l) > 0.9),
+              faint: rest.filter((l) => op(l) > 0.2).length,
+              pills: pills.filter((p) => op(p) > 0.2).length,
+              rest: rest.length,
+            };
+          });
+          check(
+            fx.on && (fx.now === 0 || fx.clear) && fx.faint === 0 && fx.pills === 0,
+            `while a step plays only its path stays clear (${fx.now} arrow(s) clear, ${fx.rest - fx.faint} of ${fx.rest} others faded${fx.pills ? `, ${fx.pills} pill(s) or label(s) not faded` : ''})`,
+          );
+        }
         check(await page.$eval(`${sel} .dgm-banner`, (b) => b.classList.contains('is-on') && b.textContent.length > 3), 'the action banner shows what the step does');
         check(
           await page.$eval(`${sel} .dgm-banner`, (b) => b.querySelector('.dgm-banner-title').textContent.length > 1 && b.querySelector('.dgm-banner-text').textContent.length > 10),

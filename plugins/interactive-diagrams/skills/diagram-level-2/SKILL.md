@@ -44,6 +44,11 @@ used by every arrow (or `{none: why}` / `{planned: …}`), `tls: true` where a h
 only to override the exchange, and 2 to 5 `views` for cross-cutting arrows (always-on streams between
 main components keep `main: true`).
 
+**Hosting:** group every component by where it is hosted ("Group by where it is hosted" in
+`PLUGIN/reference/structure.md`): cloud provider → its services and clusters → cluster control plane
+and one group per namespace → pod; one group per SaaS vendor; on-prem in its own group; only people at
+the top level on their own.
+
 **Shape:** plan a rectangle, not a strip ("Shape" in `PLUGIN/reference/structure.md`): place groups
 by their open size, stack big sibling groups with `direction: down`, wrap a top row of more than about
 four with `wrap: true`, and grid a fan-out with `arrange: flow`, `cols: 2`.

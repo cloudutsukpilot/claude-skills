@@ -1988,10 +1988,11 @@
         make('rect', { x: -w / 2, y: -10, width: w, height: 20, rx: 10 }, pill);
         make('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, pill).textContent = text;
       }
+      let lab = null;
       if (e0.label && v.list.length === 1) {
         // Just above the pill, so the two read together; else the middle of the arrow.
         const at = pillAt || (pe.label ? nearestOnPath(m, pe.label.x, pe.label.y) : pointAt(m, m.total * 0.5));
-        const lab = make('text', { class: 'dgm-link-label', x: at.x, y: at.y - (pill ? 18 : 8), 'text-anchor': 'middle' }, this.pillLayer);
+        lab = make('text', { class: 'dgm-link-label', x: at.x, y: at.y - (pill ? 18 : 8), 'text-anchor': 'middle' }, this.pillLayer);
         lab.textContent = e0.label;
       }
       const show = (ev) => this.showCard(v, ev);
@@ -2004,7 +2005,7 @@
           this.openEdgePanel(v);
         });
       }
-      this.edgeEls.set(v.key, { v, g, base, trail, m, pill });
+      this.edgeEls.set(v.key, { v, g, base, trail, m, pill, lab });
     }
 
     drawMap() {
@@ -2677,10 +2678,19 @@
         if (act && el.dataset.kind === 'leaf') el.setAttribute('filter', `url(#${this.uid}-glow)`);
         else el.removeAttribute('filter');
       }
-      for (const { v, trail, m, g } of this.edgeEls?.values() || []) {
+      // Focus: while a use-case step shows, only its own arrows, pills and labels stay clear (`is-now`);
+      // every other arrow, including the ones earlier steps travelled, fades to a trace. `focus: false`
+      // keeps the whole wiring visible.
+      const now = this.data.focus === false ? null : this.lit.now;
+      this.root.classList.toggle('is-focus', !!now);
+      for (const { v, trail, m, g, pill, lab } of this.edgeEls?.values() || []) {
         const on = v.list.some((e) => this.lit.edges.has(e.id));
         trail.style.strokeDashoffset = on ? 0 : m.total;
         g.classList.toggle('is-lit', on);
+        const cur = !!now && v.list.some((e) => now.has(e.id));
+        g.classList.toggle('is-now', cur);
+        pill?.classList.toggle('is-now', cur);
+        lab?.classList.toggle('is-now', cur);
       }
     }
 
@@ -2738,7 +2748,7 @@
         this.root.classList.toggle('is-locked', this.locked);
       };
       setLockIcon();
-      const empty = () => ({ nodes: new Set(), edges: new Set(), active: new Set() });
+      const empty = () => ({ nodes: new Set(), edges: new Set(), active: new Set(), now: null });
       const setPlayIcon = () => {
         playBtn.innerHTML = `<i class="fas fa-${this.playing ? 'pause' : 'play'}" aria-hidden="true"></i>`;
         playBtn.setAttribute('aria-label', this.playing ? 'Pause' : 'Play');
@@ -3117,7 +3127,7 @@
         }
         const cur = this.steps[k];
         const last = cur.groups[cur.groups.length - 1] || [];
-        this.lit = { nodes, edges, active: new Set(cur.lights || last.map((l) => l.to)) };
+        this.lit = { nodes, edges, active: new Set(cur.lights || last.map((l) => l.to)), now: new Set(cur.groups.flat().map((l) => l.id)) };
       };
       const stepIds = (x) => [...(x.lights || []), ...x.groups.flat().flatMap((l) => [l.from, l.to])];
       // Open the groups a step needs, so its components are visible.
@@ -3395,6 +3405,8 @@
         this.setBanner(x.action || x.title);
         if (!this.dragLocked) this.focusStep(ids);
         this.computeLit(x.clear ? -1 : i - 1);
+        // The step's own arrows are the clear path while its packets travel (focus).
+        this.lit.now = new Set(x.groups.flat().map((l) => l.id));
         this.applyLit();
         if (animate && !reduceMotion) {
           await sleep(450 / this.speed);

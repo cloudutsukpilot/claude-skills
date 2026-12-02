@@ -122,7 +122,7 @@ def validate(data, path, level=None):
     for key in ("accent", "accent2"):
         if key in data and not re.fullmatch(r"#[0-9A-Fa-f]{6}", str(data[key])):
             E(f"`{key}` must be #RRGGBB")
-    for key in ("loop", "lock", "details", "zoom_lock", "drag_lock"):
+    for key in ("loop", "lock", "details", "focus", "zoom_lock", "drag_lock"):
         if key in data and not isinstance(data[key], bool):
             E(f"`{key}` must be true or false")
     if data.get("lock") and not (data.get("scenarios") or data.get("tour")):
@@ -232,6 +232,16 @@ def validate(data, path, level=None):
     no_facts, no_status = [], []
     for n in data["nodes"]:
         walk(n, None, 0)
+
+    # Hosting: in an architecture diagram every component sits in the group for where it is hosted (a
+    # cloud, a cluster and its namespaces, a SaaS vendor, an on-prem network); only people (and their
+    # devices) stand on their own at the top level. Process maps (`arrange: flow`, bands) are exempt.
+    if data.get("arrange") != "flow" and not data.get("bands"):
+        PEOPLE = {"user", "users", "laptop", "phone"}
+        loose = [n.get("id") for n in data["nodes"] if isinstance(n, dict) and not n.get("children") and n.get("icon") not in PEOPLE]
+        if loose:
+            W(f"top-level component(s) {', '.join(f'`{x}`' for x in loose)} are not inside a hosting group: put each in the group "
+              "for where it runs (cloud provider, cluster or namespace, SaaS vendor, on-prem network); only people stay on their own")
 
     # Bands: `bands:` on the top level or a group (horizontal swimlanes of a flow container), `band:`
     # on a component (one of its parent's bands), `hubs: false` to keep hubs in the main band.

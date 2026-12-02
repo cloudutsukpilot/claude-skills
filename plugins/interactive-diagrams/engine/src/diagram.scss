@@ -413,6 +413,25 @@ $dgm-mono: 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
   stroke-width: 2.6;
 }
 
+// Use-case focus: while a step shows, its own arrows, pills and labels stay clear and every other
+// arrow, pill and label fades to a trace, so the reader follows one path (`focus: false` turns it off).
+.dgm.is-focus {
+  .dgm-link,
+  .dgm-pill,
+  .dgm-link-label {
+    transition: opacity 0.25s ease;
+  }
+  .dgm-link:not(.is-now):not(.is-hot),
+  .dgm-pill:not(.is-now),
+  .dgm-link-label:not(.is-now) {
+    opacity: 0.08;
+  }
+  .dgm-link.is-now .dgm-link-line {
+    stroke: var(--dgm-e, var(--dgm-ink));
+    stroke-width: 2.6;
+  }
+}
+
 .dgm-link-trail {
   fill: none;
   stroke: var(--dgm-e, var(--dgm-accent));

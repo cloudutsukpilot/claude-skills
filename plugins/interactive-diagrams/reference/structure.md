@@ -14,9 +14,24 @@ Think C4. **Level 0** is the system in its context: the people, the system itsel
 systems it talks to, about 3 to 9 components. Each level below opens one more layer: clusters or
 containers → areas → services → components.
 
-- Group by **where things run** first (edge, clusters, regions, external SaaS), then by **purpose**
-  (frontend, data, model serving). A group with 2 to 7 children reads best. If a level would show
-  more than about 45 components, add an intermediate group.
+- **Group by where it is hosted, always.** Every component sits inside the group for the place it
+  runs, nested the way hosting nests, and only then by **purpose** (frontend, data, model serving):
+  - **Cloud provider** (or subscription, region): `Microsoft Azure`, `AWS`, `Google Cloud`. Its managed
+    services go in a group inside it (`Azure services`, then `AI services`, `Fax Intake data` …), and so
+    do its identity service and its clusters: AKS is an Azure service, so the cluster sits inside Azure.
+  - **Cluster** (named after the cluster): a `Control plane and add-ons` group (API server, autoscaler,
+    CSI drivers, ingress controller) and **one group per namespace** holding that namespace's
+    workloads. A Helm release that lives in one namespace goes in that namespace's group.
+  - **Pod**: what runs in the same pod or container stays inside that pod's group, labelled as code or
+    a container, never drawn as a pod of its own.
+  - **SaaS vendor**: one group per vendor (`GitHub` for the repo and Actions, `JFrog` for Artifactory,
+    `Datadog` …), even when it holds a single component, so the reader sees what runs outside the cloud.
+  - **On-prem network or data centre**: its own group (`Corporate network`).
+  - Only **people** (and their devices) stand on their own at the top level. `validate.py` warns about
+    any other top-level component that is not a group. Process maps (`arrange: flow`, bands) are exempt.
+
+  A group with 2 to 7 children reads best (a SaaS vendor with one component is the exception). If a
+  level would show more than about 45 components, add an intermediate group.
 - `arrange: flow` (top level, or on one group) lays components out like a flowchart page: in the
   order they are written, left to right in rows of `cols`, rows top to bottom, every row top-aligned.
   The top level defaults to one row; a group to rows of up to 4. An opened group grows right and down
