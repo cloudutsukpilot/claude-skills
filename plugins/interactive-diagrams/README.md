@@ -19,9 +19,10 @@ python3 scripts/validate.py diagrams/my-system/diagram.yml --level 1
 python3 scripts/build.py diagrams/my-system/diagram.yml          # → diagrams/my-system/index.html
 ```
 
-To arrange a diagram by hand, put a `layout.yml` next to `diagram.yml` with the positions and sizes you
-want (format: "Hand placement" in [reference/data-format.md](reference/data-format.md)); `build.py`
-merges it and `validate.py` checks it.
+To arrange a diagram by hand, open the built page with `?edit=1`: drag components and groups, resize them
+by the corner handle and Save. Save downloads `layout.yml` (or hands it to the studio server); put it next
+to `diagram.yml` and build again. `build.py` merges it and `validate.py` checks it (format: "Hand
+placement" in [reference/data-format.md](reference/data-format.md)).
 
 Requirements: Python 3 with PyYAML. For the browser check (`scripts/preview.cjs`): Node.js and a
 Chromium (`scripts/setup.sh` installs `playwright-core` into `~/.cache/interactive-diagrams` and finds
@@ -45,6 +46,7 @@ Embed in any site with an iframe:
 | `engine/template.html` | The page shell build.py fills |
 | `engine/world.json` | Land outlines for the geo backdrop |
 | `scripts/validate.py`, `build.py`, `preview.cjs`, `setup.sh` | Validate, build, browser check, check setup |
+| `scripts/edit-check.cjs` | Browser check of edit mode on the example (`?edit=1`) |
 
 ## Changing the engine
 
