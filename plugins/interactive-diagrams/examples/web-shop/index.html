@@ -2114,6 +2114,88 @@ body.dgm-full-open {
   cursor: default;
 }
 
+.dgm-editbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--dgm-border);
+  border-radius: 0.6rem;
+  background: var(--dgm-soft);
+  color: var(--dgm-text);
+  font-size: 0.8rem;
+  cursor: auto;
+}
+.dgm-editbar button {
+  padding: 0.2rem 0.55rem;
+  border: 1px solid var(--dgm-border);
+  border-radius: 0.4rem;
+  background: var(--dgm-soft);
+  color: var(--dgm-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.dgm-editbar button:hover:not(:disabled) {
+  border-color: var(--dgm-accent);
+}
+.dgm-editbar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.dgm-editbar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+}
+
+.dgm-editbar-title {
+  color: var(--dgm-ink);
+}
+
+.dgm-editbar .dgm-editbar-save {
+  border-color: var(--dgm-accent);
+  background: var(--dgm-accent);
+  color: #fff;
+}
+
+.dgm-editbar-status {
+  flex-basis: 100%;
+  color: var(--dgm-muted);
+}
+
+.dgm-editbar.is-dirty .dgm-editbar-status {
+  color: #d97706;
+}
+
+.dgm.is-editing .dgm-node,
+.dgm.is-editing .dgm-group .dgm-head,
+.dgm.is-editing .dgm-group .dgm-frame {
+  cursor: move;
+}
+
+.dgm.is-dragging .dgm-edges,
+.dgm.is-dragging .dgm-pills {
+  opacity: 0.2;
+}
+
+.dgm-edit-sel {
+  fill: none;
+  stroke: var(--dgm-accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+
+.dgm-edit-handle {
+  fill: var(--dgm-host-bg);
+  stroke: var(--dgm-accent);
+  stroke-width: 2;
+  cursor: nwse-resize;
+}
+
 </style>
 </head>
 <body>
@@ -2533,6 +2615,7 @@ body.dgm-full-open {
   function pushLocal(items) {
     const n = items.length;
     const MAXGAP = 80;
+    const HAND_GAP = 16;
     const pos = items.map((s) => ({ x: s.sx ?? s.bx, y: s.sy ?? s.by }));
     const grown = items.filter((s) => s.grown || s.pinned);
     if (!grown.length) return pos;
@@ -2547,7 +2630,8 @@ body.dgm-full-open {
         const gy = Math.abs(a.by - b.by) - (a.bh + b.bh) / 2;
         const ax = gx >= gy ? 'x' : 'y';
         const sign = Math.sign(ax === 'x' ? b.bx - a.bx : b.by - a.by) || 1;
-        pairs.push({ i, j, ax, sign, gap: Math.min(Math.max(gx, gy), MAXGAP) });
+        // A container arranged by hand keeps only a small margin: its spacing is the owner's, not ELK's.
+        pairs.push({ i, j, ax, sign, gap: Math.min(Math.max(gx, gy), a.hand ? HAND_GAP : MAXGAP) });
       }
     const ext = (k, ax) => {
       const b = items[k].box;
@@ -2927,6 +3011,7 @@ body.dgm-full-open {
         if (this.data.zoom_lock === true) this.setZoomLock(true);
         // `drag_lock: true` opens with dragging locked: the view stays where it opened, use cases included.
         if (this.data.drag_lock === true) this.setDragLock(true);
+        if (this.wantsEdit()) this.initEdit();
       });
     }
 
@@ -3450,6 +3535,7 @@ body.dgm-full-open {
       const placed = this.data.map ? this.geoLayout() : this.stable ? await this.stableLayout(vis) : await this.elkLayout(vis);
       if (token !== this.layoutToken) return; // a newer layout started meanwhile
       this.render(placed, vis, animate && MOVE_MS > 0);
+      if (this.editing) this.editOverlay();
       this.regroup?.(); // lock mode groups steps by the closed components
       if (fit) this.overview(animate);
       else if (anchor && this.pos.has(anchor)) this.zoomToFit(anchor, was, animate);
@@ -3463,12 +3549,34 @@ body.dgm-full-open {
       return !n.parent && this.data.people !== 'auto' && ['user', 'users'].includes(n.icon);
     }
 
-    // Base layout of every container (the top level and each group), computed once: ELK places the
-    // container's children as closed components, with every arrow (all views, all modes) lifted to the
-    // children that hold its ends. Centers are kept; a group's are relative to its own center.
+    // Base layout of every container: ELK's (elkBase, computed once) with the current sizes and the hand
+    // placement applied. Edit mode clears basePromise after each change, which costs no new ELK run.
     baseLayouts() {
       if (this.basePromise) return this.basePromise;
-      this.basePromise = (async () => {
+      this.basePromise = this.elkBase().then((raw) => {
+        const base = new Map();
+        const containers = [{ id: '__root', kids: this.top }];
+        for (const n of this.nodes.values()) if (n.kids.length) containers.push({ id: n.id, kids: n.kids });
+        for (const C of containers) {
+          const m = new Map();
+          for (const [id, b] of raw.get(C.id) || []) {
+            const s = this.leafSize(this.nodes.get(id));
+            m.set(id, { ...b, w: s.w, h: s.h });
+          }
+          this.applyPins(C, m);
+          base.set(C.id, m);
+        }
+        return base;
+      });
+      return this.basePromise;
+    }
+
+    // ELK's layout of every container (the top level and each group), computed once: ELK places the
+    // container's children as closed components, with every arrow (all views, all modes) lifted to the
+    // children that hold its ends. Centers are kept; a group's are relative to its own center.
+    elkBase() {
+      if (this.elkPromise) return this.elkPromise;
+      this.elkPromise = (async () => {
         const elk = await loadElk();
         const containers = [{ id: '__root', kids: this.top, dir: this.data.direction, root: true }];
         for (const n of this.nodes.values()) if (n.kids.length) containers.push({ id: n.id, kids: n.kids, dir: n.direction });
@@ -3531,13 +3639,12 @@ body.dgm-full-open {
                 b.y -= (y0 + y1) / 2;
               }
             }
-            this.applyPins(C, m);
             base.set(C.id, m);
           })
         );
         return base;
       })();
-      return this.basePromise;
+      return this.elkPromise;
     }
 
     // A container with hand placement: its pinned children take their saved centers; a child the file
@@ -3727,7 +3834,8 @@ body.dgm-full-open {
         }
         // Local push among the visible children; the guaranteed (roomier) push if it doesn't settle.
         const vis = rows.filter((r) => r.f);
-        const local = pushLocal(vis.map((r) => ({ ...r, box: r.f.box, grown: r.f.group, pinned: r.f.group && pinned.has(r.k.id) })));
+        const hand = Boolean(this.pinsOf(cid));
+        const local = pushLocal(vis.map((r) => ({ ...r, box: r.f.box, grown: r.f.group, pinned: r.f.group && pinned.has(r.k.id), hand })));
         const at = new Map();
         if (local) vis.forEach((r, i) => at.set(r, local[i]));
         else pushApart(rows).forEach((p, i) => at.set(rows[i], p));
@@ -3765,6 +3873,9 @@ body.dgm-full-open {
         this.expanded = open;
       }
       put(top, 0, 0);
+      // Where each container's visible children ended up (centers relative to the container), for edit
+      // mode: a hand placement starts from what is on screen, pushes included.
+      this.arranged = cur;
       if (rootBands && rootBands.length) {
         let x1 = 0;
         for (const p of placed.nodes.values()) x1 = Math.max(x1, p.x + p.w);
@@ -4074,9 +4185,8 @@ body.dgm-full-open {
           else if (animate) el.style.opacity = 0;
         }
         if (p.group) this.sizeGroup(el, n, p);
-        else if (el.dataset.lines !== String(p.size.lines.length)) {
-          // label wrap changed (not expected), redraw
-        }
+        else if (p.size && p.size.k && p.size.k !== 1) el.dataset.k = p.size.k;
+        else delete el.dataset.k;
         requestAnimationFrame(() => {
           this.place(el, p, n, animate);
           el.style.opacity = '';
@@ -4137,8 +4247,7 @@ body.dgm-full-open {
 
     place(el, p, n, animate) {
       el.style.transition = animate ? `transform ${MOVE_MS}ms ease, opacity ${MOVE_MS}ms ease` : 'none';
-      // A leaf with a hand-set `scale` is drawn at its natural size and scaled here.
-      el.style.transform = `translate(${p.x}px, ${p.y}px)` + (el.dataset.k && el.dataset.kind !== 'group' ? ` scale(${el.dataset.k})` : '');
+      el.style.transform = this.placeTransform(el, p.x, p.y);
       if (el.dataset.kind === 'group') {
         const rect = el.querySelector('.dgm-frame');
         rect.style.transition = animate ? `width ${MOVE_MS}ms ease, height ${MOVE_MS}ms ease` : 'none';
@@ -4146,6 +4255,11 @@ body.dgm-full-open {
         rect.style.height = `${p.h}px`;
         el.querySelector('.dgm-toggle').setAttribute('transform', `translate(${p.w - 22}, 22)`);
       }
+    }
+
+    // A leaf with a hand-set `scale` is drawn at its natural size and scaled here.
+    placeTransform(el, x, y) {
+      return `translate(${x}px, ${y}px)` + (el.dataset.k && el.dataset.kind !== 'group' ? ` scale(${el.dataset.k})` : '');
     }
 
     drawIcon(g, icon, cx, cy, size) {
@@ -4212,6 +4326,12 @@ body.dgm-full-open {
       g.addEventListener('click', (ev) => {
         if (this.dragged) return;
         ev.stopPropagation();
+        if (this.editing) return this.select(n.id); // edit mode: a click selects, a double-click opens
+        act();
+      });
+      g.addEventListener('dblclick', (ev) => {
+        if (!this.editing) return;
+        ev.stopPropagation();
         act();
       });
       g.addEventListener('keydown', (ev) => {
@@ -4243,7 +4363,18 @@ body.dgm-full-open {
         ev.stopPropagation();
         this.toggle(n.id);
       };
-      head.addEventListener('click', collapse);
+      head.addEventListener('click', (ev) => {
+        if (this.editing && !this.dragged) {
+          ev.stopPropagation();
+          return this.select(n.id); // edit mode: a click selects, a double-click closes
+        }
+        collapse(ev);
+      });
+      head.addEventListener('dblclick', (ev) => {
+        if (!this.editing) return;
+        ev.stopPropagation();
+        this.toggle(n.id);
+      });
       tog.addEventListener('click', collapse);
       head.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' || ev.key === ' ') {
@@ -4945,6 +5076,394 @@ body.dgm-full-open {
       document.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape' && !this.nativeFull && this.root.classList.contains('is-full')) this.toggleFull(false);
       });
+    }
+
+    // ---------------------------------------------------------------- edit mode (diagram studio)
+    // `?edit=1` in the page address (or `data-edit` on the figure) turns on edit mode: drag a component
+    // or an open group to move it, drag the corner handle of the selected one to resize it (a component
+    // scales, an open group's frame grows), arrow keys nudge it, and Save writes the hand placement
+    // (layout.yml) to the studio server (scripts/studio.py), or downloads it when there is none. Only
+    // positions and sizes change. Stable layout only; reader mode is untouched.
+    wantsEdit() {
+      if (!this.stable) return false;
+      if (this.root.dataset.edit != null) return true;
+      try {
+        return new URLSearchParams(location.search).get('edit') === '1';
+      } catch (e) {
+        return false;
+      }
+    }
+
+    initEdit() {
+      this.editing = true;
+      this.root.classList.add('is-editing');
+      const pl = this.data.placement || (this.data.placement = {});
+      pl.containers = pl.containers || {};
+      pl.sizes = pl.sizes || {};
+      this.ed = { past: [], future: [], sel: null, snap: true, downOn: null };
+      this.ed.saved = this.placementText();
+      this.editLayer = make('g', { class: 'dgm-edit-layer' }, this.view);
+      const bar = document.createElement('div');
+      bar.className = 'dgm-editbar';
+      bar.setAttribute('role', 'toolbar');
+      bar.setAttribute('aria-label', 'Edit layout');
+      bar.innerHTML =
+        '<strong class="dgm-editbar-title">Edit layout</strong>' +
+        '<button type="button" data-ed="undo" title="Undo (Ctrl+Z)" aria-label="Undo"><i class="fas fa-rotate-left" aria-hidden="true"></i></button>' +
+        '<button type="button" data-ed="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><i class="fas fa-rotate-right" aria-hidden="true"></i></button>' +
+        '<label title="Snap positions to an 8-unit grid"><input type="checkbox" data-ed="snap" checked> Snap</label>' +
+        '<button type="button" data-ed="auto" title="Give the selected component\'s container back to the automatic layout">Auto</button>' +
+        '<button type="button" data-ed="reset" title="Drop every hand placement">Reset all</button>' +
+        '<button type="button" data-ed="save" class="dgm-editbar-save" title="Save (Ctrl+S)"><i class="fas fa-floppy-disk" aria-hidden="true"></i> Save</button>' +
+        '<span class="dgm-editbar-status" aria-live="polite"></span>';
+      for (const t of ['pointerdown', 'click', 'dblclick', 'wheel', 'keydown']) bar.addEventListener(t, (ev) => ev.stopPropagation());
+      bar.addEventListener('click', (ev) => {
+        const b = ev.target.closest('button[data-ed]');
+        if (!b) return;
+        const act = b.dataset.ed;
+        if (act === 'undo') this.editUndo(-1);
+        else if (act === 'redo') this.editUndo(1);
+        else if (act === 'auto') this.editAuto();
+        else if (act === 'reset') this.editReset();
+        else if (act === 'save') this.editSave();
+      });
+      bar.querySelector('[data-ed="snap"]').addEventListener('change', (ev) => (this.ed.snap = ev.target.checked));
+      // Above the canvas, not over it, so it never hides a component.
+      this.root.insertBefore(bar, this.root.querySelector('.dgm-body'));
+      this.editBar = bar;
+      this.editStatusEl = bar.querySelector('.dgm-editbar-status');
+      this.stage.addEventListener('pointerdown', (ev) => this.editPointerDown(ev), true);
+      this.stage.addEventListener('keydown', (ev) => this.editKey(ev), true);
+      // A click on the empty canvas (not after a pan) clears the selection.
+      this.stage.addEventListener('click', () => {
+        if (!this.dragged && !this.ed.downOn) this.select(null);
+      });
+      window.addEventListener('keydown', (ev) => {
+        if (!(ev.ctrlKey || ev.metaKey) || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName || '')) return;
+        const key = ev.key.toLowerCase();
+        if (key === 's') {
+          ev.preventDefault();
+          this.editSave();
+        } else if (key === 'z' || key === 'y') {
+          ev.preventDefault();
+          this.editUndo(key === 'y' || ev.shiftKey ? 1 : -1);
+        }
+      });
+      window.addEventListener('beforeunload', (ev) => {
+        if (!this.editDirty()) return;
+        ev.preventDefault();
+        ev.returnValue = '';
+      });
+      this.editOverlay();
+      this.editStatus();
+    }
+
+    editDirty() {
+      return this.placementText() !== this.ed.saved;
+    }
+
+    select(id) {
+      if (!this.ed) return;
+      this.ed.sel = id && this.nodes.has(id) ? id : null;
+      this.editOverlay();
+      this.editStatus();
+    }
+
+    editStatus(msg) {
+      if (!this.editStatusEl) return;
+      const sel = this.ed.sel && this.nodes.get(this.ed.sel);
+      const state = this.editDirty() ? 'Unsaved changes' : 'Saved';
+      const hint = sel ? `${sel.label}: drag to move, corner to resize, arrows to nudge` : 'Click a component to select it; double-click a group to open or close it';
+      this.editStatusEl.textContent = msg || `${state} · ${hint}`;
+      this.editBar.classList.toggle('is-dirty', this.editDirty());
+      this.editBar.querySelector('[data-ed="undo"]').disabled = !this.ed.past.length;
+      this.editBar.querySelector('[data-ed="redo"]').disabled = !this.ed.future.length;
+    }
+
+    // The selection frame and the resize handle, drawn on top of everything (dx, dy: a drag in progress).
+    editOverlay(dragId = null, dx = 0, dy = 0, box = null) {
+      if (!this.editLayer) return;
+      this.editLayer.textContent = '';
+      for (const [nid, el] of this.nodeEls || []) el.classList.toggle('is-selected', nid === this.ed.sel);
+      const id = this.ed.sel;
+      const p = box || (id && this.pos.get(id));
+      if (!p) return;
+      const moves = dragId && (id === dragId || this.ancestorsOf(id).some((a) => a.id === dragId));
+      const x = p.x + (moves ? dx : 0);
+      const y = p.y + (moves ? dy : 0);
+      make('rect', { class: 'dgm-edit-sel', x: x - 5, y: y - 5, width: p.w + 10, height: p.h + 10, rx: 12 }, this.editLayer);
+      const h = make('rect', { class: 'dgm-edit-handle', x: x + p.w - 2, y: y + p.h - 2, width: 14, height: 14, rx: 3 }, this.editLayer);
+      make('title', {}, h).textContent = this.pos.get(id)?.group ? 'Drag to resize the frame' : 'Drag to scale';
+    }
+
+    containerOf(id) {
+      const n = this.nodes.get(id);
+      return n && n.parent ? n.parent.id : '__root';
+    }
+
+    snapV(v, free = false) {
+      return this.ed.snap && !free ? Math.round(v / 8) * 8 : Math.round(v);
+    }
+
+    // Where a child is drawn now, relative to its container's center (pushes by open groups included);
+    // its base center when it is not drawn (hidden by a view tab).
+    shownAt(cid, id, base) {
+      const a = this.arranged && this.arranged.get(cid);
+      return (a && a.get(id)) || (base.get(cid) && base.get(cid).get(id)) || null;
+    }
+
+    // A change in a container pins all its children where they are drawn now, so nothing else moves
+    // and the open groups' pushes become their places.
+    pinContainer(cid, base) {
+      const C = this.data.placement.containers;
+      const pins = (C[cid] = {});
+      for (const kid of (base.get(cid) || new Map()).keys()) {
+        const b = this.shownAt(cid, kid, base);
+        pins[kid] = { x: Math.round(b.x), y: Math.round(b.y) };
+      }
+      return pins;
+    }
+
+    editRecord() {
+      this.ed.past.push(JSON.stringify(this.data.placement));
+      if (this.ed.past.length > 100) this.ed.past.shift();
+      this.ed.future = [];
+    }
+
+    async editApply() {
+      this.basePromise = null;
+      await this.relayout({ animate: false });
+      this.editOverlay();
+      this.editStatus();
+    }
+
+    editUndo(dir) {
+      const from = dir < 0 ? this.ed.past : this.ed.future;
+      const to = dir < 0 ? this.ed.future : this.ed.past;
+      if (!from.length) return;
+      to.push(JSON.stringify(this.data.placement));
+      this.data.placement = JSON.parse(from.pop());
+      return this.editApply();
+    }
+
+    editAuto() {
+      const id = this.ed.sel;
+      if (!id) return this.editStatus('Select a component first: Auto gives its container back to the automatic layout');
+      const cid = this.containerOf(id);
+      this.editRecord();
+      delete this.data.placement.containers[cid];
+      delete this.data.placement.sizes[id];
+      return this.editApply();
+    }
+
+    editReset() {
+      this.editRecord();
+      this.data.placement = { containers: {}, sizes: {} };
+      return this.editApply();
+    }
+
+    async editMove(id, dx, dy, free = false) {
+      const cid = this.containerOf(id);
+      const base = await this.baseLayouts();
+      const b = this.shownAt(cid, id, base);
+      if (!b) return;
+      this.editRecord();
+      const pins = this.pinContainer(cid, base);
+      pins[id] = { x: this.snapV(b.x + dx, free), y: this.snapV(b.y + dy, free) };
+      this.ed.sel = id;
+      return this.editApply();
+    }
+
+    editPointerDown(ev) {
+      this.ed.downOn = null;
+      if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+      const t = ev.target;
+      if (!t || !t.closest) return;
+      if (t.closest('.dgm-edit-handle')) return this.editResizeStart(ev);
+      if (t.closest('.dgm-toggle, .dgm-badge, .dgm-banner, .dgm-panel, .dgm-editbar, .dgm-side')) return;
+      const el = t.closest('.dgm-node[data-id], .dgm-group[data-id]');
+      if (!el || !this.svg.contains(el)) return;
+      const id = el.dataset.id;
+      if (!this.pos.get(id)) return;
+      ev.stopPropagation(); // a drag on a component moves it, not the canvas
+      this.ed.downOn = id;
+      const k = this.cam.k;
+      const [x0, y0] = [ev.clientX, ev.clientY];
+      // Everything that moves with it: the component and, for an open group, all it shows.
+      const moving = [...(this.nodeEls || [])].filter(([nid]) => nid === id || this.ancestorsOf(nid).some((a) => a.id === id));
+      let moved = false;
+      let [dx, dy] = [0, 0];
+      const move = (e) => {
+        dx = (e.clientX - x0) / k;
+        dy = (e.clientY - y0) / k;
+        if (!moved && Math.hypot(e.clientX - x0, e.clientY - y0) < 4) return;
+        if (!moved) {
+          moved = true;
+          this.dragged = true;
+          this.root.classList.add('is-dragging');
+          if (this.hideCard) this.hideCard();
+        }
+        for (const [nid, mel] of moving) {
+          const q = this.pos.get(nid);
+          if (!q) continue;
+          mel.style.transition = 'none';
+          mel.style.transform = this.placeTransform(mel, q.x + dx, q.y + dy);
+        }
+        this.editOverlay(id, dx, dy);
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        this.root.classList.remove('is-dragging');
+        if (moved) {
+          this.editMove(id, dx, dy);
+          setTimeout(() => (this.dragged = false), 0);
+        } else this.select(id);
+        setTimeout(() => (this.ed.downOn = null), 0);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    }
+
+    editResizeStart(ev) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      const id = this.ed.sel;
+      const p = id && this.pos.get(id);
+      const el = id && this.nodeEls.get(id);
+      if (!p || !el) return;
+      this.ed.downOn = id;
+      const n = this.nodes.get(id);
+      const k = this.cam.k;
+      const [x0, y0] = [ev.clientX, ev.clientY];
+      const k0 = this.sizeOf(id).scale || 1;
+      const nat = p.group ? null : this.baseLeafSize(n);
+      let out = null;
+      const move = (e) => {
+        const dx = (e.clientX - x0) / k;
+        const dy = (e.clientY - y0) / k;
+        if (!out && Math.hypot(e.clientX - x0, e.clientY - y0) < 3) return;
+        this.dragged = true;
+        if (p.group) {
+          out = { w: Math.max(80, Math.round(p.w + dx)), h: Math.max(80, Math.round(p.h + dy)) };
+          const rect = el.querySelector('.dgm-frame');
+          rect.style.transition = 'none';
+          rect.style.width = `${out.w}px`;
+          rect.style.height = `${out.h}px`;
+          this.editOverlay(null, 0, 0, { x: p.x, y: p.y, w: out.w, h: out.h });
+        } else {
+          const f = Math.max((p.w + dx) / p.w, (p.h + dy) / p.h);
+          out = { scale: Math.min(3, Math.max(0.5, Math.round(k0 * f * 20) / 20)) };
+          el.dataset.k = out.scale;
+          el.style.transition = 'none';
+          el.style.transform = this.placeTransform(el, p.x, p.y);
+          this.editOverlay(null, 0, 0, { x: p.x, y: p.y, w: nat.w * out.scale, h: nat.h * out.scale });
+          this.editStatus(`Scale ${out.scale}×`);
+        }
+      };
+      const up = async () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        setTimeout(() => {
+          this.dragged = false;
+          this.ed.downOn = null;
+        }, 0);
+        if (!out) return;
+        const base = await this.baseLayouts();
+        this.editRecord();
+        this.pinContainer(this.containerOf(id), base);
+        const S = this.data.placement.sizes;
+        const cur = { ...(S[id] || {}) };
+        if (p.group) Object.assign(cur, out);
+        else if (out.scale === 1) delete cur.scale;
+        else cur.scale = out.scale;
+        if (Object.keys(cur).length) S[id] = cur;
+        else delete S[id];
+        await this.editApply();
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
+    }
+
+    editKey(ev) {
+      const id = this.ed.sel;
+      if (ev.key === 'Escape' && id) {
+        ev.stopPropagation();
+        return this.select(null);
+      }
+      const dirs = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      if (!id || !dirs[ev.key]) return;
+      ev.preventDefault();
+      ev.stopPropagation(); // nudge the component, don't pan
+      const step = ev.shiftKey ? 1 : 8;
+      this.editMove(id, dirs[ev.key][0] * step, dirs[ev.key][1] * step, ev.shiftKey);
+    }
+
+    // layout.yml as the studio writes it: one line per component, ids quoted only when YAML needs it.
+    placementText() {
+      const pl = this.data.placement || {};
+      const num = (v) => String(Math.round(+v * 100) / 100);
+      const key = (k) => (/^[a-z_][a-z0-9_-]*$/i.test(k) && !/^(y|n|yes|no|on|off|true|false|null)$/i.test(k) ? k : JSON.stringify(k));
+      const lines = ['# Hand placement, written by the diagram studio (interactive-diagrams).', '# Positions and sizes only; the content stays in diagram.yml. Format: reference/data-format.md.', 'version: 1'];
+      const C = Object.entries(pl.containers || {}).filter(([, v]) => v && Object.keys(v).length);
+      if (C.length) {
+        lines.push('containers:');
+        for (const [cid, pins] of C) {
+          lines.push(`  ${key(cid)}:`);
+          for (const [kid, p] of Object.entries(pins)) lines.push(`    ${key(kid)}: {x: ${num(p.x)}, y: ${num(p.y)}}`);
+        }
+      }
+      const S = Object.entries(pl.sizes || {}).filter(([, v]) => v && Object.keys(v).length);
+      if (S.length) {
+        lines.push('sizes:');
+        for (const [id, sz] of S) lines.push(`  ${key(id)}: {${Object.entries(sz).map(([k, v]) => `${k}: ${num(v)}`).join(', ')}}`);
+      }
+      return lines.join('\n') + '\n';
+    }
+
+    // Save to the studio server (POST layout.yml); without one (a file:// page, a static host), download it.
+    async editSave() {
+      const text = this.placementText();
+      const url = this.root.dataset.saveUrl || '__studio/layout';
+      this.editStatus('Saving…');
+      let r = null;
+      try {
+        if (location.protocol !== 'file:') r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/yaml' }, body: text });
+      } catch (e) {
+        r = null;
+      }
+      if (r && r.ok) {
+        this.ed.saved = text;
+        let note = '';
+        try {
+          note = (await r.json()).message || '';
+        } catch (e) {
+          /* plain OK */
+        }
+        return this.editStatus(note || `Saved at ${new Date().toLocaleTimeString()}`);
+      }
+      if (r && r.status !== 404 && r.status !== 405 && r.status !== 501) {
+        let msg = `HTTP ${r.status}`;
+        try {
+          msg = (await r.json()).message || msg;
+        } catch (e) {
+          /* no body */
+        }
+        return this.editStatus(`Not saved: ${msg}`);
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/yaml' }));
+      a.download = 'layout.yml';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      this.ed.saved = text;
+      this.editStatus('No studio server: downloaded layout.yml (put it next to diagram.yml)');
     }
 
     bindPanZoom() {

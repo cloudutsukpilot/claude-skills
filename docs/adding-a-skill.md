@@ -89,6 +89,9 @@ for n in 1 2 3; do python3 $P/scripts/validate.py $P/templates/level-$n.yml --le
 python3 $P/scripts/build.py $P/examples/web-shop/diagram.yml
 eval "$(bash $P/scripts/setup.sh)"
 CHROME=$CHROME node $P/scripts/preview.cjs --url "file://$PWD/$P/examples/web-shop/index.html" --id web-shop --out /tmp/diagram-preview/web-shop
+python3 -m http.server -d $P/examples --bind 127.0.0.1 8931 & sleep 1
+CHROME=$CHROME node $P/scripts/edit-check.cjs --url http://127.0.0.1:8931/web-shop/index.html --out /tmp/diagram-preview/edit
+kill %1
 ```
 
 ## Trying a change locally before pushing

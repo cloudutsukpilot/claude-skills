@@ -2259,3 +2259,94 @@ body.dgm-full-open {
   opacity: 0.4;
   cursor: default;
 }
+
+// ---------------------------------------------------------------- edit mode (diagram studio, ?edit=1)
+.dgm-editbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.5rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--dgm-border);
+  border-radius: 0.6rem;
+  background: var(--dgm-soft);
+  color: var(--dgm-text);
+  font-size: 0.8rem;
+  cursor: auto;
+
+  button {
+    padding: 0.2rem 0.55rem;
+    border: 1px solid var(--dgm-border);
+    border-radius: 0.4rem;
+    background: var(--dgm-soft);
+    color: var(--dgm-ink);
+    font: inherit;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      border-color: var(--dgm-accent);
+    }
+
+    &:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+  }
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    cursor: pointer;
+  }
+}
+
+.dgm-editbar-title {
+  color: var(--dgm-ink);
+}
+
+.dgm-editbar .dgm-editbar-save {
+  border-color: var(--dgm-accent);
+  background: var(--dgm-accent);
+  color: #fff;
+}
+
+.dgm-editbar-status {
+  flex-basis: 100%;
+  color: var(--dgm-muted);
+}
+
+.dgm-editbar.is-dirty .dgm-editbar-status {
+  color: #d97706;
+}
+
+.dgm.is-editing {
+  .dgm-node,
+  .dgm-group .dgm-head,
+  .dgm-group .dgm-frame {
+    cursor: move;
+  }
+}
+
+.dgm.is-dragging {
+  .dgm-edges,
+  .dgm-pills {
+    opacity: 0.2;
+  }
+}
+
+.dgm-edit-sel {
+  fill: none;
+  stroke: var(--dgm-accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+  pointer-events: none;
+}
+
+.dgm-edit-handle {
+  fill: var(--dgm-host-bg);
+  stroke: var(--dgm-accent);
+  stroke-width: 2;
+  cursor: nwse-resize;
+}

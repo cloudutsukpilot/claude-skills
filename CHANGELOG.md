@@ -2,6 +2,25 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.17.0 — 2026-12-03
+
+Edit mode: arrange a built diagram in the browser and save the arrangement as `layout.yml`. (Step 2 of the
+diagram studio, `docs/plans/diagram-studio.md`.)
+
+- `?edit=1` on the page (or `data-edit` on the figure) adds an edit toolbar above the canvas. Click selects;
+  drag moves a component, or an open group with everything in it; the corner handle scales a component
+  (0.5 to 3) or resizes an open group's frame; arrow keys nudge; snap to an 8-unit grid; undo and redo;
+  Auto gives a container back to the automatic layout; Reset all drops the arrangement. Double-click
+  opens and closes groups.
+- Save (or Ctrl+S) POSTs `layout.yml` to `__studio/layout` (the studio server, next step); without a server
+  it downloads the file. The page warns before closing with unsaved changes.
+- The first change in a container saves all its children where they are drawn, so nothing else moves; in
+  a container arranged by hand, open groups push neighbours only as far as a 16-unit margin.
+- The ELK layout is computed once per page; a change re-applies only the placement, so a drop redraws at
+  once.
+- `scripts/edit-check.cjs`: a browser check of all of the above on the example, including the saved file;
+  added to the checks before a PR. Reader mode is unchanged (`preview.cjs` passes as before).
+
 ## interactive-diagrams 1.16.0 — 2026-12-03
 
 A diagram can be arranged by hand: a `layout.yml` next to `diagram.yml` keeps where each component sits and
