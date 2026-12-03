@@ -198,7 +198,7 @@ mode is unchanged; edit mode needs the stable layout.
 | Undo, redo | The buttons, Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y) |
 | Auto | Gives the selected component's container back to the automatic layout and drops its size |
 | Reset all | Drops every hand placement |
-| Save | The button or Ctrl+S: POSTs `layout.yml` to `__studio/layout` next to the page (`data-save-url` on the figure changes it); without a server (a `file://` page, a static host) it downloads `layout.yml` instead |
+| Save | The button or Ctrl+S: POSTs `layout.yml` to `__studio/layout` next to the page (`data-save-url` on the figure changes it); without a server (a `file://` page, a static host) it downloads `layout.yml` instead. `scripts/studio.py` is that server: it validates the file, writes it, rebuilds the page and answers with the message the toolbar shows (or, with 422, the validator's errors) |
 
 The first change in a container saves every child of it where it is drawn at that moment (pushes by open
 groups included), so nothing else moves. The page warns before closing with unsaved changes.

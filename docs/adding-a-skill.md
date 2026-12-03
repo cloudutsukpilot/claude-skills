@@ -92,6 +92,10 @@ CHROME=$CHROME node $P/scripts/preview.cjs --url "file://$PWD/$P/examples/web-sh
 python3 -m http.server -d $P/examples --bind 127.0.0.1 8931 & sleep 1
 CHROME=$CHROME node $P/scripts/edit-check.cjs --url http://127.0.0.1:8931/web-shop/index.html --out /tmp/diagram-preview/edit
 kill %1
+mkdir -p /tmp/diagram-preview/studio && cp $P/examples/web-shop/diagram.yml /tmp/diagram-preview/studio/
+python3 $P/scripts/studio.py /tmp/diagram-preview/studio/diagram.yml --port 8940 --keep-running & sleep 3
+CHROME=$CHROME node $P/scripts/edit-check.cjs --url http://127.0.0.1:8940/index.html --out /tmp/diagram-preview/studio-out --studio 1
+kill %1
 ```
 
 ## Trying a change locally before pushing
