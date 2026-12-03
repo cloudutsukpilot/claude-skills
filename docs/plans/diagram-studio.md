@@ -1,8 +1,9 @@
 # Plan: diagram studio (arrange a generated diagram by hand)
 
-**Status (2026-12-03):** In progress. Step 1 (hand placement, plugin 1.16.0) is built and checked on branch
-`diagram-studio-layout`; its PR opens once `interactive-diagrams-1.15.0` (uncommitted work in progress) is
-merged, because both change `engine/diagram.js` and the version number.
+**Status (2026-12-03):** In progress. Steps 1 (hand placement, 1.16.0) and 2 (edit mode, 1.17.0) are built and
+checked on branches `diagram-studio-layout` and `diagram-studio-edit` (stacked); their PRs open once
+`interactive-diagrams-1.15.0` (uncommitted work in progress) is merged, because all change
+`engine/diagram.js` and the version number.
 
 ## Goal
 
@@ -53,9 +54,9 @@ publish: merge layout.yml → validate → build → preview.cjs → copy to the
 | Step | Status | PRs | Left |
 |---|---|---|---|
 | 1. `layout.yml` format, engine reads it, `build.py` merge, `validate.py` checks, docs (1.16.0) | In progress (2026-12-03) | branch `diagram-studio-layout` | Built and checked (validator cases, preview on the example and on an arranged copy). Rebase on 1.15.0 when it merges, re-run the checks, open the PR |
-| 2. Edit mode in `diagram.js` (drag, resize, snap, undo, reset, Save) | Planned | — | |
+| 2. Edit mode in `diagram.js` (drag, resize, snap, undo, reset, Save) (1.17.0) | In progress (2026-12-03) | branch `diagram-studio-edit` | Built and checked: `edit-check.cjs` (18 checks), saved file rebuilt to the same positions (0 px off), `preview.cjs` on the example and on an arranged copy. Rebase with step 1, open the PR after step 1's |
 | 3. `scripts/studio.py` (serve, `POST /layout`, write `layout.yml`, rebuild, reload) | Planned | — | |
 | 4. Skills: an "Adjust" step in level 1/2/3 and a publish step (blog: `assets/diagrams/<name>/` + iframe in the post) | Planned | — | |
 | 5. Release (version bump, tag), install on the Spark, first real diagram arranged and published | Planned | — | |
 
-Waiting on you: merging 1.15.0 (another session's work), then the step 1 PR.
+Waiting on you: merging 1.15.0 (another session's work), then the step 1 and step 2 PRs.

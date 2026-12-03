@@ -54,6 +54,8 @@ from jsDelivr) and Font Awesome (sidebar and player icons, from cdnjs).
 If `diagrams/<name>/layout.yml` exists (the owner's hand placement), the build uses its positions and
 sizes; see "Hand placement" in [data-format.md](data-format.md). Never delete or rewrite it when the
 content changes: a new component is placed beside the arranged ones and `validate.py` names it.
+To arrange it, open the page with `?edit=1` ("Edit mode" in [data-format.md](data-format.md)); Save
+writes `layout.yml` (to the studio server, or as a download to put next to `diagram.yml`).
 
 **Embedding** in a site (Jekyll, Hugo, MkDocs, Docusaurus, a wiki): copy `index.html` into the site's
 static files and embed it with
