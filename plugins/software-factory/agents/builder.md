@@ -46,7 +46,7 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
 
 ## Build
 
-- First run `cd <worktree> && git branch --show-current`; it must print the job's branch. If not,
+- First run `git -C <worktree> branch --show-current`; it must print the job's branch. If not,
   write a BLOCKED build.md.
 - Match the surrounding code: idioms, naming, imports, comment density.
 - The simplest change that fully meets the spec. No extras.

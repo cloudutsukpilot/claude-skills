@@ -10,6 +10,9 @@ builder, resolver and insights lines also have `Issue: <KEY>`: every commit subj
 - **The worktree** is a checkout of the job's branch outside the main checkout. All code is read, run
   and changed there. The shell may return to another directory after each command, so start every
   Bash command with `cd <worktree> && `, and give Read, Edit, Write, Grep and Glob absolute paths.
+  **Git is the exception:** run it as `git -C <worktree> …` and never after a `cd` in the same command
+  (`cd <worktree> && git commit …`). Claude Code asks before a `cd` into another repository followed by `git`,
+  whatever the allow rules say, and an unattended run (CI, `dontAsk`) refuses it instead of asking.
 - **The job folder** is in the main checkout, under `.factory/jobs/<job>/`. It holds the job's files:
   `feature.md`, `intake.md`, `spec.md` (on a complex job also `critique.md`, older ones `critique-<k>.md`), `build.md`, `round-<N>/` (`checks.md`, `qa.md`, `review-*.md`,
   any `timeout-*.md`), `decision.md`, and any `answer-*.md`, `feedback-*.md`; after a conflict with the base,

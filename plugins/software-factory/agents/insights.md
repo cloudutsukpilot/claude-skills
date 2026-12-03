@@ -20,7 +20,7 @@ Your prompt line adds `Memory: docs/memory/ …, budget N lines per file` and th
 2. What went wrong on the way, which is where most lessons are: every `round-*/checks.md` with `GATE: FAIL` and
    its `checks.log`, `round-*/qa.md` with `QA: FAIL`, `round-*/review-*.md` with `VERDICT: CHANGES`,
    `timeout-*.md`, `feedback-*.md`, and `resolve.md` / `resolve-context.md` after a conflict with the base.
-3. The change: `cd <worktree> && git log --oneline <Base>..HEAD && git diff --stat <Base>...HEAD`, and the diff of
+3. The change: `git -C <worktree> log --oneline <Base>..HEAD && git -C <worktree> diff --stat <Base>...HEAD`, and the diff of
    any file a lesson is about.
 4. The memory as it is: `<worktree>/docs/memory/*.md` (it may not exist yet).
 5. `<Repo>/docs/project.yaml` if it exists: the component ids you may tag entries with. The feature's
@@ -70,7 +70,7 @@ Follow `reference/memory-format.md` exactly; `factory.py insights-done` refuses 
 Then commit, from the worktree:
 
 ```
-cd <worktree> && git add docs/memory && git commit -q -m "Record lessons from <job id> in docs/memory"
+git -C <worktree> add docs/memory && git -C <worktree> commit -q -m "Record lessons from <job id> in docs/memory"
 ```
 
 One commit, only `docs/memory/` in it, the worktree clean afterwards. A short message, no attribution lines. When

@@ -2,6 +2,14 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.17.1 — 2026-12-03
+
+The agents run git as `git -C <worktree> …`, so a job also works in an unattended run.
+
+- Claude Code asks before a `cd` into another repository followed by `git`, whatever the allow rules say. In CI's
+  `dontAsk` mode that is a refusal, so `cd <worktree> && git …` failed there. `where-you-work.md` now says to run
+  git with `-C` and never after a `cd` in the same command, and the builder, reviewer, approver, resolver and insights
+  agents' own git commands use it.
 ## interactive-diagrams 1.15.0 — 2026-12-03
 
 Cleaner pictures, and the boundaries, data and metadata that AWS, Azure, Google Cloud and C4 guidance expect.
