@@ -60,7 +60,18 @@ TLS_PROTOS = {"HTTPS", "WSS", "AMQPS", "MQTTS", "LDAPS"}
 # A packet's content for the inspector: an edge's `packet` (request) / `reply` (response), or a step's
 # `packets: {<edge id or ~id>: …}`. Real content is copied from code (`source`) or marked `illustrative`.
 PACKET_KEYS = ["summary", "line", "headers", "body", "lang", "note", "source", "illustrative"]
-# What must never reach a published page: live tokens and keys. Placeholders (`<token>`, `…`, `xxx`) pass.
+TRUST = set(re.findall(r"(\w+): \['", (re.search(r"const TRUST = (\{.*?\});", SRC) or [None, ""])[1])) or {
+    "internet", "partner", "corporate", "private"}
+HA_KEYS = {"replicas", "zones", "dr"}
+META_KEYS = {"scope", "as_of", "owner", "sources"}
+STALE_DAYS = 180
+# Acronyms every reader of an architecture diagram knows; anything else needs a `glossary:` entry.
+KNOWN_ACRONYMS = {
+    "API", "APIS", "HTTP", "HTTPS", "TLS", "SSL", "TCP", "UDP", "IP", "DNS", "URL", "URI", "JSON", "XML", "YAML", "HTML",
+    "CSS", "SQL", "PDF", "CSV", "ID", "IDS", "UI", "UX", "AI", "CI", "CD", "OK", "US", "UK", "EU", "CPU", "GPU", "RAM",
+    "VM", "VMS", "SDK", "CLI", "PR", "PRS", "SSH", "REST", "SOAP", "JWT", "IT", "FAQ", "AM", "PM", "UTC", "GB", "MB",
+    "KB", "TB", "MS", "NO", "QA", "DB", "OS", "PC", "TODO", "N/A", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS",
+}# What must never reach a published page: live tokens and keys. Placeholders (`<token>`, `…`, `xxx`) pass.
 SECRET_RES = [
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), "a GitHub token"),
     (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), "a GitHub token"),
@@ -129,6 +140,8 @@ def validate(data, path, level=None):
         W("`lock` only affects use cases; this diagram has none")
     if data.get("details") and not (data.get("scenarios") or data.get("tour")):
         W("`details` only affects use cases; this diagram has none")
+    if "subs" in data and data["subs"] not in ("panel", "canvas"):
+        E("`subs` must be `panel` (the default: subtitles only in the side panel) or `canvas`")
     if "layout" in data and data["layout"] not in ("stable", "auto"):
         E("`layout` must be `stable` (the default) or `auto`")
     if "arrange" in data and data["arrange"] not in ("layered", "flow"):
@@ -139,6 +152,53 @@ def validate(data, path, level=None):
         E("`cols` must be a whole number, 1 or more")
     if data.get("layout") and data.get("map"):
         W("`layout` doesn't apply to a `map:` diagram (components sit at their coordinates)")
+
+    # Metadata: what the diagram covers, how fresh it is, who owns it and where its facts come from.
+    meta = data.get("meta")
+    if meta is None:
+        W("no `meta:` (scope, as_of, owner, sources): readers can't tell what the diagram covers or how old it is")
+    elif not isinstance(meta, dict):
+        E("`meta` must be a mapping of scope, as_of, owner, sources")
+    else:
+        for k in meta:
+            if k not in META_KEYS:
+                E(f"`meta`: unknown key `{k}` (use {', '.join(sorted(META_KEYS))})")
+        for k in ("scope", "as_of"):
+            if not meta.get(k):
+                W(f"`meta` has no `{k}`")
+        if meta.get("as_of"):
+            import datetime as _dt
+            try:
+                day = _dt.date.fromisoformat(str(meta["as_of"]))
+                age = (_dt.date.today() - day).days
+                if age > STALE_DAYS:
+                    W(f"`meta.as_of` is {age} days old: check the facts again and update the date")
+                if age < 0:
+                    W("`meta.as_of` is in the future")
+            except ValueError:
+                E("`meta.as_of` must be a date, YYYY-MM-DD")
+    gloss = data.get("glossary") or {}
+    if not isinstance(gloss, dict):
+        E("`glossary` must be a mapping of term to meaning")
+        gloss = {}
+    classes = data.get("data_classes") or {}
+    if not isinstance(classes, dict):
+        E("`data_classes` must be a mapping of id to {label, note, color}")
+        classes = {}
+    for cid, c in classes.items():
+        if not isinstance(c, dict) or not c.get("label"):
+            E(f"data class `{cid}` needs a `label`")
+        elif not c.get("note"):
+            W(f"data class `{cid}`: add a `note` (what it covers and the rule for it); the legend shows it on hover")
+        if isinstance(c, dict) and c.get("color") and c["color"] not in PALETTE and not re.fullmatch(r"#[0-9A-Fa-f]{6}", str(c["color"])):
+            E(f"data class `{cid}`: color must be one of {sorted(PALETTE)} or #RRGGBB")
+    used_classes = set()
+
+    def check_data(owner, val):
+        for x in [] if val is None else ([val] if isinstance(val, str) else list(val)):
+            if x not in classes:
+                E(f"{owner}: unknown data class `{x}` (add it to the top-level `data_classes:`)")
+            used_classes.add(x)
 
     nodes, parent, depth = {}, {}, {}
 
@@ -178,6 +238,24 @@ def validate(data, path, level=None):
             W(f"`{nid}`: arrange and cols only affect groups (components with children)")
         if "cols" in n and (n.get("arrange") or data.get("arrange")) != "flow":
             W(f"`{nid}`: cols only applies with `arrange: flow`")
+        if "boundary" in n and n["boundary"] != "network":
+            E(f"`{nid}`: boundary must be `network` (a VNet, VPC or subnet)")
+        if n.get("boundary") and not n.get("children"):
+            W(f"`{nid}`: boundary only applies to groups")
+        if "trust" in n and n["trust"] not in TRUST:
+            E(f"`{nid}`: trust must be one of {sorted(TRUST)}")
+        if "ha" in n:
+            ha = n["ha"]
+            if not isinstance(ha, dict):
+                E(f"`{nid}`: ha must be a mapping of replicas, zones, dr")
+            else:
+                for k in ha:
+                    if k not in HA_KEYS:
+                        E(f"`{nid}`: ha: unknown key `{k}` (use replicas, zones, dr)")
+                if "zones" in ha and not (isinstance(ha["zones"], int) and not isinstance(ha["zones"], bool) and ha["zones"] >= 1):
+                    E(f"`{nid}`: ha.zones must be a whole number, 1 or more")
+        if "data" in n:
+            check_data(f"`{nid}`", n["data"])
         if len(str(n.get("label", ""))) > 28:
             W(f"`{nid}`: label is long ({len(n['label'])} chars); keep it short and put the rest in `sub` or `detail`")
         if len(str(n.get("detail", ""))) > 900:
@@ -349,6 +427,13 @@ def validate(data, path, level=None):
             E(f"cert `{cid}`: type must be one of {sorted(CERT_TYPES)}")
     used_certs, no_certs = set(), []
 
+    def trust_of(i):
+        for x in [i] + ancestors(i):
+            if nodes[x].get("trust"):
+                return nodes[x]["trust"]
+        return None
+
+    crossing = []
     edge_ids = set()
     modes = [m["id"] for m in (data.get("tour") or {}).get("modes", [])] or ["default"]
     for i, e in enumerate(data.get("edges") or []):
@@ -362,6 +447,13 @@ def validate(data, path, level=None):
             continue
         if a == b or a in ancestors(b) or b in ancestors(a):
             E(f"edge `{eid}`: {a} -> {b} joins a component to its own group, so it is never drawn")
+        if "data" in e:
+            check_data(f"edge `{eid}`", e["data"])
+        # An arrow from one trust zone to another passes through a gateway (firewall, NAT, VPN,
+        # ExpressRoute, an API gateway): name it in `via`.
+        za, zb = trust_of(a), trust_of(b)
+        if za and zb and za != zb and not e.get("via"):
+            crossing.append(f"`{eid}` ({za} -> {zb})")
         if e.get("kind") and e["kind"] not in KINDS:
             E(f"edge `{eid}`: kind must be one of {sorted(KINDS)}")
         if e.get("proto") and not proto_kind(e):
@@ -431,6 +523,49 @@ def validate(data, path, level=None):
         for v in nodes[nid].get("views") or []:
             if v not in views:
                 E(f"`{nid}`: views lists unknown view {v!r} (views: {sorted(views)})")
+    if crossing:
+        W(f"{len(crossing)} arrow(s) cross a trust boundary without `via` (the gateway, firewall, NAT, VPN or "
+          f"ExpressRoute they pass through): {', '.join(crossing[:12])}{' …' if len(crossing) > 12 else ''}")
+    for cid in classes:
+        if cid not in used_classes:
+            W(f"data class `{cid}` is not used by any component or arrow")
+
+    # Acronyms: every one a reader might not know needs a glossary entry (code spans are skipped).
+    texts = []
+    for n in nodes.values():
+        texts += [n.get("label"), n.get("sub"), n.get("detail")]
+        f = n.get("facts") if isinstance(n.get("facts"), dict) else {}
+        texts += [f.get("summary"), f.get("how"), f.get("where"), f.get("when")]
+    for e in data.get("edges") or []:
+        texts += [e.get("label"), e.get("why"), e.get("detail")]
+    for c in classes.values():
+        if isinstance(c, dict):
+            texts += [c.get("label"), c.get("note")]
+    if isinstance(meta, dict):
+        texts += [meta.get("scope")]
+    for sc in list(data.get("scenarios") or []):
+        texts += [sc.get("title"), sc.get("summary")]
+        for st in sc.get("steps") or []:
+            if isinstance(st, dict):
+                texts += [st.get("title"), st.get("action"), st.get("text"), st.get("detail")]
+    known = {str(k).upper() for k in gloss} | KNOWN_ACRONYMS | {k.upper() for k in PROTO_KIND}
+    seen = {}
+    for x in texts:
+        if not x:
+            continue
+        s = re.sub(r"`[^`]*`", " ", x if isinstance(x, str) else " ".join(map(str, x)))
+        s = re.sub(r"https?://\S+", " ", s)
+        for m in re.finditer(r"(?<![\w/.-])([A-Z][A-Z0-9]{1,6})s?(?![\w/-])", s):
+            w = m.group(1)
+            if sum(ch.isalpha() for ch in w) >= 2 and w.upper() not in known:
+                seen[w] = seen.get(w, 0) + 1
+    if seen:
+        top_terms = sorted(seen, key=lambda k: -seen[k])
+        W(f"{len(seen)} acronym(s) have no `glossary:` entry: {', '.join(top_terms[:20])}{' …' if len(top_terms) > 20 else ''}")
+    for k in gloss:
+        if not any(re.search(rf"(?<![\w-]){re.escape(str(k))}(?![\w-])", str(x)) for x in texts if x):
+            W(f"glossary term `{k}` does not appear in the diagram's text")
+
     main_count = 0
     per_view = {v: 0 for v in views}
     for i, e in enumerate(data.get("edges") or []):

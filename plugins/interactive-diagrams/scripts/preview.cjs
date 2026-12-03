@@ -257,6 +257,44 @@ const BLOCK = /googlesyndication|googletagmanager|google-analytics|doubleclick|g
         await fig.screenshot({ path: path.join(args.out, 'panel.png') });
         await page.click(`${sel} .dgm-panel-close`);
       } else note('no detail component in view at level 1');
+      // Legend, footer and glossary: every class, zone and boundary the data uses has a legend entry; `meta`
+      // fills the footer; every glossary term is listed and underlined in the panels.
+      const notation = await page.$eval(sel, (f) => {
+        const d = JSON.parse(f.querySelector('.dgm-data').textContent);
+        const walk = (ns, out = []) => { for (const n of ns || []) { out.push(n); walk(n.children, out); } return out; };
+        const all = walk(d.nodes);
+        const legend = [...f.querySelectorAll('.dgm-legend span')].map((s) => s.className || 'kind');
+        const want = { 'dgm-lg-data': Object.keys(d.data_classes || {}).length, 'dgm-lg-tag': new Set(all.map((n) => n.trust).filter(Boolean)).size, 'dgm-lg-box': all.some((n) => n.boundary === 'network') ? 1 : 0, 'dgm-lg-ha': all.some((n) => n.ha) ? 1 : 0 };
+        const miss = Object.entries(want).filter(([c, k]) => legend.filter((x) => x === c).length !== k).map(([c]) => c);
+        return { miss, entries: legend.length, meta: !!d.meta, metaText: f.querySelector('.dgm-meta')?.textContent.trim() || '',
+          terms: Object.keys(d.glossary || {}).length, listed: f.querySelectorAll('.dgm-menu-glossary dt').length };
+      }, sel);
+      check(!notation.miss.length, `the legend explains the notation used (${notation.entries} entries${notation.miss.length ? `; missing ${notation.miss.join(', ')}` : ''})`);
+      if (notation.meta) check(notation.metaText.length > 10, `the footer shows scope, as of and sources (${notation.metaText.slice(0, 60)}…)`);
+      else note('no `meta:` (scope, as_of, owner, sources), so there is no footer');
+      if (notation.terms) {
+        check(notation.listed === notation.terms, `the Glossary menu lists ${notation.listed} of ${notation.terms} terms`);
+        const abbr = await page.evaluate((s) => {
+          const f = document.querySelector(s);
+          const leaves = [...f.querySelectorAll('.dgm-node.has-detail')];
+          return leaves.length;
+        }, sel);
+        if (abbr) {
+          const n = await page.evaluate(async (s) => {
+            const f = document.querySelector(s);
+            for (const g of f.querySelectorAll('.dgm-node.has-detail:not(.is-collapsible)')) {
+              g.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+              await new Promise((r) => setTimeout(r, 120));
+              const k = f.querySelectorAll('.dgm-panel abbr.dgm-abbr').length;
+              if (k) return k;
+            }
+            return 0;
+          }, sel);
+          check(n > 0, `glossary terms are underlined with their meaning in a component's panel (${n})`);
+          await page.click(`${sel} .dgm-panel-close`).catch(() => {});
+          await page.waitForTimeout(400);
+        }
+      } else note('no `glossary:`');
       // View tabs: each reveals and highlights its own arrows.
       const tabs = await page.$$eval(`${sel} .dgm-vtab`, (x) => x.map((b) => b.dataset.view));
       for (const v of tabs.filter(Boolean)) {

@@ -963,6 +963,159 @@
   list-style: none;
 }
 
+.dgm-legend span.dgm-lg-ring::before {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  background: none;
+  border: 2px dashed var(--dgm-e);
+}
+.dgm-legend span.dgm-lg-dash::before {
+  background: none;
+  border-top: 2px dashed var(--dgm-muted);
+  height: 0;
+}
+.dgm-legend span.dgm-lg-box::before {
+  width: 1rem;
+  height: 0.75rem;
+  background: none;
+  border: 1.5px dashed var(--dgm-muted);
+  border-radius: 3px;
+}
+.dgm-legend span.dgm-lg-tag::before, .dgm-legend span.dgm-lg-data::before {
+  width: 1rem;
+  height: 0.7rem;
+  border-radius: 0.35rem;
+}
+.dgm-legend span.dgm-lg-tag::before {
+  background: color-mix(in srgb, var(--dgm-e) 18%, var(--dgm-host-bg));
+  border: 1.5px solid var(--dgm-e);
+}
+.dgm-legend span.dgm-lg-ha::before {
+  width: 1rem;
+  height: 0.7rem;
+  border-radius: 0.35rem;
+  background: var(--dgm-soft);
+  border: 1px solid var(--dgm-border);
+}
+.dgm-legend span.dgm-lg-via::before {
+  background: repeating-linear-gradient(90deg, var(--dgm-muted) 0 4px, transparent 4px 6px);
+}
+.dgm-legend span[title] {
+  cursor: help;
+}
+
+.dgm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.1rem;
+  margin-top: 0.35rem;
+  color: var(--dgm-muted);
+  font-size: 0.75rem;
+}
+.dgm-meta:empty {
+  display: none;
+}
+.dgm-meta b {
+  color: var(--dgm-ink);
+  font-weight: 600;
+  margin-right: 0.2rem;
+}
+.dgm-meta a {
+  color: inherit;
+}
+
+.dgm-glossary {
+  margin: 0;
+  padding: 0.2rem 0.6rem 0.5rem;
+  font-size: 0.78rem;
+}
+.dgm-glossary dt {
+  color: var(--dgm-ink);
+  font-weight: 600;
+  margin-top: 0.35rem;
+}
+.dgm-glossary dd {
+  margin: 0;
+  color: var(--dgm-muted);
+}
+
+abbr.dgm-abbr {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+}
+
+.dgm-group.is-network .dgm-frame {
+  stroke-dasharray: 7 4;
+  stroke-width: 1.6;
+}
+
+.dgm-gtag, .dgm-nbadge, .dgm-pill-data {
+  pointer-events: none;
+}
+.dgm-gtag text, .dgm-nbadge text, .dgm-pill-data text {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.dgm-gtag rect {
+  fill: color-mix(in srgb, var(--dgm-d) 14%, var(--dgm-host-bg));
+  stroke: var(--dgm-d);
+  stroke-width: 1.2;
+}
+.dgm-gtag text {
+  fill: color-mix(in srgb, var(--dgm-d) 80%, var(--dgm-ink));
+}
+
+.dgm-nbadge text {
+  font-size: 9px;
+}
+
+.dgm-nbadge-data rect, .dgm-pill-data rect {
+  fill: var(--dgm-d);
+}
+
+.dgm-nbadge-data text, .dgm-pill-data text {
+  fill: #fff;
+}
+
+.dgm-pill-data text {
+  font-size: 9.5px;
+}
+
+.dgm-nbadge-ha rect {
+  fill: var(--dgm-soft);
+  stroke: var(--dgm-border);
+}
+
+.dgm-nbadge-ha text {
+  fill: var(--dgm-ink);
+}
+
+.dgm-card-data i, .dgm-card-via i, .dgm-chip-data i {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: 0.6rem;
+  background: var(--dgm-d);
+  color: #fff;
+  font-style: normal;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.dgm-card-data, .dgm-card-via {
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+}
+.dgm-card-data b, .dgm-card-via b {
+  margin-right: 0.3rem;
+}
+
+.dgm-holds {
+  margin-bottom: 0.4rem;
+}
+
 .dgm-legend {
   display: flex;
   flex-wrap: wrap;

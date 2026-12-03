@@ -112,7 +112,7 @@ def figure(data, name):
 <label class="dgm-toggle-mode" hidden><input type="checkbox" data-act="mode"> <span></span></label>
 <label class="dgm-toggle-details" hidden title="Show each step's longer description"><input type="checkbox" data-act="details"> <span>Details</span></label>
 </div>""" if has_story else ""
-    payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+    payload = json.dumps(data, ensure_ascii=False, default=str).replace("<", "\\u003c")  # dates (meta.as_of) as text
     map_data = ""
     if data.get("map"):
         land = json.loads((ENGINE / f"{data['map'].get('name', 'world')}.json").read_text())
@@ -131,6 +131,7 @@ def figure(data, name):
 </div>
 </div>
 <div class="dgm-legend"></div>
+<div class="dgm-meta"></div>
 <figcaption class="dgm-caption" aria-live="polite" hidden><span class="dgm-counter"></span> <strong class="dgm-step-title"></strong> <span class="dgm-step-text"></span></figcaption>
 <div class="dgm-fallback">
 {fallback(data)}

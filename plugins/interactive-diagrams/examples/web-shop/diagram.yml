@@ -6,6 +6,18 @@ level: 1
 levels: [Context, Containers, Components]
 accent: "#38BDF8"
 accent2: "#8B5CF6"
+meta:
+  scope: "The shop's runtime: edge, apps, data and the two SaaS providers. Builds and deploys are left out."
+  as_of: 2026-12-03
+  owner: "Example: the shop's platform team"
+  sources: ["A fictional example for the interactive-diagrams plugin"]
+glossary:
+  CDN: "Content delivery network: caches pages and images close to shoppers."
+  XREAD: "The Redis command that reads new entries from a stream, waiting until one arrives."
+  NGINX: "The web server and reverse proxy the ingress controller runs."
+  PII: "Personally identifiable information: names, addresses, emails."
+data_classes:
+  pii: {label: PII, color: violet, note: "Shoppers' names, addresses and emails. Stored only in PostgreSQL; never in logs."}
 
 views:
   - {id: observability, label: Observability, icon: chart}
@@ -90,6 +102,7 @@ nodes:
               where: "ns `ingress-nginx`"
               api: "`origin.shop.example.com:443`"
       - id: apps
+        trust: private
         label: Apps
         icon: container
         status: built
@@ -108,6 +121,7 @@ nodes:
               how: "A Node.js server that calls the API for products, carts and orders."
               api: "`web.shop.svc:3000`"
           - id: api
+            ha: {replicas: 3}
             label: Shop API
             icon: api
             status: built
@@ -125,6 +139,7 @@ nodes:
               when: "always on"
               api: "None: it only consumes the `orders` stream"
       - id: data
+        trust: private
         label: Data
         icon: database
         status: built
@@ -134,6 +149,8 @@ nodes:
           api: "None of its own: see each store"
         children:
           - id: pg
+            data: [pii]
+            ha: {replicas: 2, dr: "Nightly backup to object storage"}
             label: PostgreSQL
             icon: database
             status: built
@@ -161,6 +178,7 @@ nodes:
           api: "Planned: `otel.shop.svc:4317`"
 
   - id: payvendor
+    trust: internet
     label: Payment provider
     sub: SaaS
     icon: cloud
@@ -181,6 +199,7 @@ nodes:
           api: "`https://api.payments.example/v1`"
 
   - id: mailvendor
+    trust: internet
     label: Email provider
     sub: SaaS
     icon: cloud
@@ -204,14 +223,14 @@ edges:
   - {id: ing_web, from: ingress, to: web, proto: HTTP, port: 3000, why: "Used for every page request: the ingress routes `/` to the web app.", certs: {none: "Plain HTTP inside the cluster; TLS ended at the ingress."}}
   - {id: ing_api, from: ingress, to: api, proto: HTTP, port: 8080, why: "Used for `/api` calls from the browser (cart updates, checkout).", certs: {none: "Plain HTTP inside the cluster; TLS ended at the ingress."}}
   - {id: web_api, from: web, to: api, proto: HTTP, port: 8080, label: products, why: "Used while rendering a page: the web app fetches products and the cart.", certs: {none: "In-cluster traffic, no service mesh."}}
-  - {id: api_pg, from: api, to: pg, proto: PostgreSQL, port: 5432, why: "Used for every order and product read or write.", certs: {none: "Private network; TLS between the API and PostgreSQL is not enabled in this example."}}
+  - {id: api_pg, from: api, to: pg, proto: PostgreSQL, port: 5432, data: [pii], why: "Used for every order and product read or write.", certs: {none: "Private network; TLS between the API and PostgreSQL is not enabled in this example."}}
   - {id: api_redis, from: api, to: redis, proto: Redis, port: 6379, label: sessions, why: "Used on every request to load the session and cart.", certs: {none: "In-cluster Redis, plaintext."}}
   - {id: api_stream, from: api, to: redis, proto: Redis, port: 6379, label: order event, oneway: true, kind: event, why: "Used right after an order is paid: the API adds it to the `orders` stream.", certs: {none: "In-cluster Redis, plaintext."}}
   - {id: worker_redis, from: worker, to: redis, proto: Redis, port: 6379, label: XREAD, stream: true, why: "Always on: the worker blocks on the `orders` stream for new orders.", certs: {none: "In-cluster Redis, plaintext."}}
-  - {id: api_pay, from: api, to: payments, proto: HTTPS, port: 443, label: charge, view: security, main: true, why: "Used at checkout: the API asks the provider to charge the card.", certs: pub-payments, detail: "Authenticated with a secret API key in the `Authorization` header."}
+  - {id: api_pay, from: api, to: payments, proto: HTTPS, port: 443, label: charge, view: security, main: true, via: "The cluster's NAT egress", why: "Used at checkout: the API asks the provider to charge the card.", certs: pub-payments, detail: "Authenticated with a secret API key in the `Authorization` header."}
   - {id: pay_hook, from: payments, to: ingress, proto: Webhook, port: 443, label: paid, oneway: true, view: security, main: true, why: "Used when a payment settles: the provider tells the shop it is paid.", certs: pub-origin, detail: "Each call is signed; the API checks the signature before trusting it."}
   - {id: ing_hook, from: ingress, to: api, proto: HTTP, port: 8080, label: webhook, oneway: true, why: "Used when the payment webhook arrives: the ingress passes it to the API.", certs: {none: "Plain HTTP inside the cluster; TLS ended at the ingress."}}
-  - {id: worker_mail, from: worker, to: mail, proto: HTTPS, port: 443, label: send, oneway: true, why: "Used once per new order: the worker sends the confirmation email.", certs: pub-mail}
+  - {id: worker_mail, from: worker, to: mail, proto: HTTPS, port: 443, label: send, oneway: true, data: [pii], via: "The cluster's NAT egress", why: "Used once per new order: the worker sends the confirmation email.", certs: pub-mail}
   - {id: api_otel, from: api, to: telemetry, proto: OTLP gRPC, port: 4317, view: observability, why: "Planned: always on, the API exports traces and metrics.", certs: {planned: "Planned: not designed yet."}}
   - {id: web_otel, from: web, to: telemetry, proto: OTLP gRPC, port: 4317, view: observability, why: "Planned: always on, the web app exports traces.", certs: {planned: "Planned: not designed yet."}}
   - {id: worker_otel, from: worker, to: telemetry, proto: OTLP gRPC, port: 4317, view: observability, why: "Planned: always on, the worker exports logs.", certs: {planned: "Planned: not designed yet."}}

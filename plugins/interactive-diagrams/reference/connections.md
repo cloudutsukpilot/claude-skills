@@ -96,3 +96,10 @@ edges:
 - **Always-on streams stay visible.** A continuous stream whose two ends are both main-view components
   gets `main: true` as well as its view, so its moving dots run on the main diagram.
 - Keep the main view to about 45 arrows or fewer; the validator warns above that.
+
+## 5. Trust boundaries and data on arrows
+
+- An arrow between two trust zones (`trust:` on groups) names its gateway in `via` (structure.md 1b).
+- An arrow that carries a data class (`data: [phi]`) shows a tag next to its pill; mark every hop the
+  class travels, not only the first.
+- Say the cadence in `why`: real time, per item, in batches or on a schedule.
