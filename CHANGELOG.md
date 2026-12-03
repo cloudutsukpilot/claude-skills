@@ -2,6 +2,22 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.16.0 — 2026-12-03
+
+A diagram can be arranged by hand: a `layout.yml` next to `diagram.yml` keeps where each component sits and
+how big it is, so the automatic layout is only the first draft. (Step 1 of the diagram studio,
+`docs/plans/diagram-studio.md`; the editor that writes the file comes next.)
+
+- `layout.yml`: `containers` (per container, each child's center relative to the container's center, as the
+  stable layout keeps it) and `sizes` (`scale` for a component, `w`/`h` for an open group's frame). Format:
+  "Hand placement" in `reference/data-format.md`.
+- The engine places a listed container's children at their saved centers instead of ELK, `arrange: flow` or
+  bands; a child the file doesn't list goes in a column to the right. Scaled components reserve their scaled
+  size, so arrows and neighbours make room. Opening a component still nudges its neighbours as before.
+- `build.py` merges the file (`--layout PATH`, `--no-layout`); `validate.py` checks it (unknown containers and
+  ids, numbers, scale 0.5 to 3, w/h only on groups) and warns about unplaced children.
+- `preview.cjs` still fails on overlaps; for a diagram arranged by hand the shape check only gives notes.
+
 ## interactive-diagrams 1.15.2 — 2026-12-04
 
 - `validate.py`: the templates' `meta.as_of` placeholder (`<YYYY-MM-DD, …>`) is a warning, not an error, so the

@@ -19,6 +19,10 @@ python3 scripts/validate.py diagrams/my-system/diagram.yml --level 1
 python3 scripts/build.py diagrams/my-system/diagram.yml          # → diagrams/my-system/index.html
 ```
 
+To arrange a diagram by hand, put a `layout.yml` next to `diagram.yml` with the positions and sizes you
+want (format: "Hand placement" in [reference/data-format.md](reference/data-format.md)); `build.py`
+merges it and `validate.py` checks it.
+
 Requirements: Python 3 with PyYAML. For the browser check (`scripts/preview.cjs`): Node.js and a
 Chromium (`scripts/setup.sh` installs `playwright-core` into `~/.cache/interactive-diagrams` and finds
 one). The built page loads ELK from jsDelivr and Font Awesome from cdnjs; everything else is inline.
