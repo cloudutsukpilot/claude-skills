@@ -23,6 +23,7 @@ diagram only uses level-1 keys.
 | `meta` | 1 | `{scope, as_of: YYYY-MM-DD, owner?, sources?}`: footer under the legend ([structure.md](structure.md) 1c) |
 | `glossary` | 1 | `{TERM: meaning}`: underlined with its meaning on hover, and a Glossary menu |
 | `data_classes` | 1 | `{id: {label, note, color?}}`: PHI, PII, card data …, used by `data:` on components and arrows |
+| `people` | 1 | `left` (default): top-level people (icon `user` or `users`) start in the first column; `auto` lets the arrows place them |
 | `subs` | 1 | `panel` (default): the canvas shows only icons and names, `sub` lines open in the side panel; `canvas` draws them under each name as before |
 | `nodes` | 1 | Required. The component tree (below) |
 | `edges` | 1 | The arrows (below) |

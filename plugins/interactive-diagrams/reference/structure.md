@@ -41,8 +41,12 @@ containers → areas → services → components.
 
   A group with 2 to 7 children reads best (a SaaS vendor with one component is the exception). If a
   level would show more than about 45 components, add an intermediate group.
-- **People on the left.** Write people first at the top level so the flow starts where they are and
-  reads left to right (Google Cloud and AWS diagrams do the same).
+- **People on the left, always.** The flow starts where the people are and reads left to right (Google
+  Cloud and AWS diagrams do the same). The engine puts every top-level person (icon `user` or `users`,
+  a component or a group) in the first column whatever its arrows say, and `preview.cjs` fails a level
+  where a person is drawn right of another top-level component. `people: auto` at the top level lets
+  the arrows decide instead. When a top-level `wrap: true` stacks the people under the rest, drop
+  `wrap` and balance the shape with `direction: down` inside the big groups.
 - `arrange: flow` (top level, or on one group) lays components out like a flowchart page: in the
   order they are written, left to right in rows of `cols`, rows top to bottom, every row top-aligned.
   The top level defaults to one row; a group to rows of up to 4. An opened group grows right and down
