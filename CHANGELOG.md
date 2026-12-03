@@ -2,6 +2,11 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.15.2 — 2026-12-04
+
+- `validate.py`: the templates' `meta.as_of` placeholder (`<YYYY-MM-DD, …>`) is a warning, not an error, so the
+  three templates pass the pre-PR checks again. Any other value that is not a date is still an error.
+
 ## interactive-diagrams 1.15.1 — 2026-12-03
 
 People always start on the left.
