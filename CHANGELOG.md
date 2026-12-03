@@ -10,6 +10,31 @@ The agents run git as `git -C <worktree> …`, so a job also works in an unatten
   `dontAsk` mode that is a refusal, so `cd <worktree> && git …` failed there. `where-you-work.md` now says to run
   git with `-C` and never after a `cd` in the same command, and the builder, reviewer, approver, resolver and insights
   agents' own git commands use it.
+## interactive-diagrams 1.15.0 — 2026-12-03
+
+Cleaner pictures, and the boundaries, data and metadata that AWS, Azure, Google Cloud and C4 guidance expect.
+
+- The canvas shows only each component's icon and name. `sub` is now the side panel's subtitle; `subs: canvas`
+  at the top level brings the old second line back.
+- Network and hosting: `structure.md` spells out each provider's nesting (AWS Region → VPC → AZ → subnet; Azure
+  region → VNet → subnet; Google Cloud project → VPC → subnet), keeps global services outside the network and
+  always names the region. `boundary: network` draws a VNet, VPC or subnet group with a dashed frame. People go
+  first, on the left.
+- Trust zones: `trust:` (internet, partner, corporate, private) puts a tag on a group's frame. An arrow between
+  zones names the gateway it passes through in `via:`; `validate.py` lists the crossings without one.
+- Sensitive data: `data_classes:` (PHI, PII, card data …) and `data:` on stores and arrows add coloured tags to the
+  components and pills, chips to the panel and a line to the card, so the diagram shows where the data rests and
+  where it flows.
+- Availability: `ha:` (`replicas`, `zones`, `dr`) adds a `×3 · 3 zones` badge and panel chips.
+- Legend: generated from every piece of notation the diagram uses (arrow kinds, planned components, dashed
+  arrows, network boundaries, trust zones, data classes, availability, gateways), as C4 asks.
+- Metadata: `meta:` (`scope`, `as_of`, `owner`, `sources`) shows as a footer under the legend; `validate.py` warns
+  when it is missing or `as_of` is more than 180 days old.
+- Glossary: `glossary:` underlines each term with its meaning in panels and cards and lists them in a Glossary
+  menu; `validate.py` lists the acronyms used without an entry, and terms that never appear.
+- `preview.cjs` checks that the legend covers the notation, the footer shows and the glossary is listed and
+  underlined. The templates, the three skills, `data-format.md`, `connections.md` and the web-shop example use it
+  all. `build.py` writes dates in the data as text.
 
 ## interactive-diagrams 1.14.0 — 2026-12-03
 

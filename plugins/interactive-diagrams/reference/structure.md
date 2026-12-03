@@ -19,6 +19,15 @@ containers → areas → services → components.
   - **Cloud provider** (or subscription, region): `Microsoft Azure`, `AWS`, `Google Cloud`. Its managed
     services go in a group inside it (`Azure services`, then `AI services`, `Fax Intake data` …), and so
     do its identity service and its clusters: AKS is an Azure service, so the cluster sits inside Azure.
+    Name the **region** on the cloud group (in `sub` or `where`), always.
+  - **Network** inside a cloud: the provider's nesting, as far as the facts go. AWS: Region → VPC →
+    Availability Zone → public or private subnet. Azure: region → VNet (hub or spoke) → subnet. Google
+    Cloud: project → VPC → subnet (regional). Mark each network group `boundary: network` (drawn dashed).
+    What lives in a subnet (a cluster's nodes, APIM in internal mode, a private endpoint) goes inside it;
+    a managed service reached only through a private endpoint stays in the services group, and the
+    arrow to it says "private endpoint" in `detail`. Global services (S3, Blob, Entra ID, DNS) sit
+    outside every network. When the network isn't known, leave it out rather than invent it, and say
+    what is missing in the cloud group's `detail`.
   - **Cluster** (named after the cluster): a `Control plane and add-ons` group (API server, autoscaler,
     CSI drivers, ingress controller) and **one group per namespace** holding that namespace's
     workloads. A Helm release that lives in one namespace goes in that namespace's group.
@@ -32,6 +41,8 @@ containers → areas → services → components.
 
   A group with 2 to 7 children reads best (a SaaS vendor with one component is the exception). If a
   level would show more than about 45 components, add an intermediate group.
+- **People on the left.** Write people first at the top level so the flow starts where they are and
+  reads left to right (Google Cloud and AWS diagrams do the same).
 - `arrange: flow` (top level, or on one group) lays components out like a flowchart page: in the
   order they are written, left to right in rows of `cols`, rows top to bottom, every row top-aligned.
   The top level defaults to one row; a group to rows of up to 4. An opened group grows right and down
@@ -54,7 +65,8 @@ containers → areas → services → components.
 - Name the levels: `levels: [Context, Containers, Components]` (one name per level, Level 0 first).
 - `level:` is the level every load opens at. Keep the default, 1, unless the user asks for another.
 - `id`: lowercase letters, digits, `-` and `_`. Keep `label` under about 28 characters; put the rest
-  in `sub` (a second line) or in the facts.
+  in `sub` (the panel's subtitle) or in the facts. The canvas shows only each icon and its
+  name, so the picture stays clean; everything else opens in the side panel.
 
 ## 1a. Shape: a rectangle, not a strip
 
@@ -83,6 +95,44 @@ shape in the model, before the first build:
 - **Check it, then adjust.** Build, run the preview, and read each level's `shape … width ÷ height`
   line. Too wide: stack more siblings or wrap the top. Too tall (below 0.5): put stacked groups back
   side by side, or raise `cols`. Change one container at a time and measure again.
+
+## 1b. Boundaries, data and availability
+
+Reviewers read an architecture diagram for three things the boxes alone don't show: where trust
+changes, where sensitive data goes, and what survives a failure.
+
+- **Trust zones** (`trust:` on a group): `internet`, `partner`, `corporate` or `private`. Put it on the
+  outermost group of each zone (a SaaS vendor is `internet`, the on-prem network `corporate`, a
+  private VNet or a services group behind private endpoints `private`). The group header shows a tag.
+- **Crossing a zone** (`via:` on an arrow): an arrow from one zone to another passes through a
+  gateway, a firewall, NAT, a VPN, ExpressRoute or Direct Connect, or an API gateway. Name it in
+  `via` ("ExpressRoute or VPN (not confirmed, SD-01)"); `validate.py` lists the crossings without one.
+  When the gateway is a real component on the path, draw it and route the arrows through it instead.
+- **Data classes** (`data_classes:` at the top, `data:` on components and arrows): PHI, PII, card
+  data, secrets, de-identified … Each class has a `label`, a `note` (what it covers and the rule for
+  it) and a `color`. Mark every store that **holds** the class and every arrow that **carries** it;
+  the diagram then shows where it flows and where it rests. Mark only what the source says.
+- **Availability** (`ha:` on a component): `replicas` (a number or `auto` for an autoscaler), `zones`
+  (availability zones it spans) and `dr` (where it fails over: "paired region, failover group"). It
+  shows as a badge (`×2 · 3 zones`) and as chips in the panel. Say "production" in `dr` when
+  non-production environments differ.
+- **Cadence**: say in each arrow's `why` whether data moves in real time, in batches or on a schedule
+  ("Every 5 minutes…", "Per fax, as it arrives…").
+
+## 1c. Legend, metadata and glossary
+
+- **Legend**: generated from what the diagram uses: arrow kinds, planned components, dashed arrows,
+  network boundaries, trust zones, data classes, availability badges. Nothing to write; don't use a
+  piece of notation for anything else.
+- **Metadata** (`meta:` at the top): `scope` (what the diagram covers and what it leaves out, one
+  sentence), `as_of` (the date the facts were last checked, `YYYY-MM-DD`), `owner` (a team or role, not
+  a person's name unless the user gives it) and `sources` (the documents the facts come from: text, or
+  `{label: url}`). It shows as a footer under the legend. `validate.py` warns when `meta` is missing and
+  when `as_of` is older than 180 days.
+- **Glossary** (`glossary:` at the top): every acronym or in-house name a new reader might not know
+  (`AKS: Azure Kubernetes Service`). Each term is underlined with its meaning on hover in panels, cards
+  and step text, and listed in a Glossary menu in the sidebar. `validate.py` lists the acronyms used
+  without an entry (common ones such as HTTP, API and PDF are known), and terms that never appear.
 
 ## 2. Facts on every component
 

@@ -20,6 +20,10 @@ diagram only uses level-1 keys.
 | `zoom_lock` | 1 | `true`: open with the zoom locked at the opening zoom (the padlock at the foot of the sidebar toggles it). While locked, buttons, Ctrl + scroll, pinch and +/- don't zoom, and level changes, Fit and use cases only pan |
 | `drag_lock` | 1 | `true`: open with dragging locked (the hand at the foot of the sidebar toggles it). While locked, dragging and the arrow keys don't pan, and use cases don't move the camera; zoom and Fit still work |
 | `accent`, `accent2` | 1 | `#RRGGBB`: accent = focus, level buttons and tour trail; accent2 = the tour pointer |
+| `meta` | 1 | `{scope, as_of: YYYY-MM-DD, owner?, sources?}`: footer under the legend ([structure.md](structure.md) 1c) |
+| `glossary` | 1 | `{TERM: meaning}`: underlined with its meaning on hover, and a Glossary menu |
+| `data_classes` | 1 | `{id: {label, note, color?}}`: PHI, PII, card data …, used by `data:` on components and arrows |
+| `subs` | 1 | `panel` (default): the canvas shows only icons and names, `sub` lines open in the side panel; `canvas` draws them under each name as before |
 | `nodes` | 1 | Required. The component tree (below) |
 | `edges` | 1 | The arrows (below) |
 | `certs` | 2 | Certificate catalog `{id: {label, type, by, issuer, valid, trust, key?, stored?, note?}}` |
@@ -38,7 +42,7 @@ diagram only uses level-1 keys.
 |---|---|---|
 | `id` | 1 | Required. Lowercase, digits, `-`, `_` |
 | `label` | 1 | Required. Under ~28 characters |
-| `sub` | 1 | A second line under the label |
+| `sub` | 1 | A short subtitle (under ~40 characters), shown under the name in the side panel, not on the canvas |
 | `icon` | 1 | Built-in name, `si:<slug>`, a file path relative to the YAML, or an https address |
 | `color`, `tone` | 1 | Palette name or `#RRGGBB`; tone `ok`, `warn`, `fail` |
 | `status`, `phase` | 1 | `built`, `planned`, `deferred`, `external`; phase only with planned/deferred |
@@ -49,6 +53,10 @@ diagram only uses level-1 keys.
 | `arrange`, `cols` | 1 | `flow` (or `layered`) for this group only; `cols` = components per row (default up to 4) |
 | `band` | 1 | The band (an id from the parent's `bands:`, the top level's for a top-level component) this component sits in; default the main band |
 | `bands`, `hubs` | 1 | On a group: its own bands (labels are not drawn inside groups) and hub setting |
+| `boundary` | 1 | `network` on a VNet, VPC or subnet group: drawn dashed |
+| `trust` | 1 | `internet`, `partner`, `corporate` or `private` on a group: a tag on its header |
+| `data` | 1 | Data classes it holds (ids from `data_classes`): a badge under the disc, chips in the panel |
+| `ha` | 1 | `{replicas?, zones?, dr?}`: a `×2 · 3 zones` badge and panel chips |
 | `children` | 1 | Nested components |
 | `views` | 2 | Shown **only** in these view tabs |
 | `lat`, `lon` | 3 | Position on the `map` backdrop |
@@ -64,7 +72,9 @@ diagram only uses level-1 keys.
 | `label`, `detail` | 1 | A short verb on the arrow; a technical note in its card and panel |
 | `stream`, `both` | 1 | Moving dots on/off; dots both ways |
 | `oneway` | 1 | No response comes back (also used by level-3 checks) |
-| `dashed`, `tone` | 1 | Styling |
+| `dashed`, `tone` | 1 | `dashed`: optional or not built yet (the legend says so); `tone` colours it |
+| `data` | 1 | Data classes it carries: a tag on its pill, a line on its card |
+| `via` | 1 | The gateway it passes through when it crosses trust zones (firewall, NAT, VPN, ExpressRoute) |
 | `tls` | 2 | The hop is encrypted although `proto` doesn't say so |
 | `certs` | 2 | A cert id, `{server, client?, note?}`, `{none: why}` or `{planned: what is known}` |
 | `cards` | 2 | Override the exchange groups, in order |
