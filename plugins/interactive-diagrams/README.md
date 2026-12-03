@@ -19,9 +19,16 @@ python3 scripts/validate.py diagrams/my-system/diagram.yml --level 1
 python3 scripts/build.py diagrams/my-system/diagram.yml          # → diagrams/my-system/index.html
 ```
 
-To arrange a diagram by hand, open the built page with `?edit=1`: drag components and groups, resize them
-by the corner handle and Save. Save downloads `layout.yml` (or hands it to the studio server); put it next
-to `diagram.yml` and build again. `build.py` merges it and `validate.py` checks it (format: "Hand
+To arrange a diagram by hand, start the studio and open the address it prints:
+
+```bash
+python3 scripts/studio.py diagrams/my-system/diagram.yml            # http://127.0.0.1:8940/ ; --host tailscale
+```
+
+Drag components and groups, resize them by the corner handle and Save: the studio checks the placement,
+writes `layout.yml` next to `diagram.yml`, rebuilds `index.html` and stops. Without the studio, open the
+built page with `?edit=1`; Save then downloads `layout.yml` to put next to `diagram.yml` before building
+again. `build.py` merges it and `validate.py` checks it (format: "Hand
 placement" in [reference/data-format.md](reference/data-format.md)).
 
 Requirements: Python 3 with PyYAML. For the browser check (`scripts/preview.cjs`): Node.js and a
@@ -46,7 +53,8 @@ Embed in any site with an iframe:
 | `engine/template.html` | The page shell build.py fills |
 | `engine/world.json` | Land outlines for the geo backdrop |
 | `scripts/validate.py`, `build.py`, `preview.cjs`, `setup.sh` | Validate, build, browser check, check setup |
-| `scripts/edit-check.cjs` | Browser check of edit mode on the example (`?edit=1`) |
+| `scripts/studio.py` | The diagram studio: serves one diagram in edit mode; Save validates, writes `layout.yml`, rebuilds |
+| `scripts/edit-check.cjs` | Browser check of edit mode on the example (`?edit=1`), against a stub or a running studio (`--studio 1`) |
 
 ## Changing the engine
 
