@@ -54,8 +54,12 @@ from jsDelivr) and Font Awesome (sidebar and player icons, from cdnjs).
 If `diagrams/<name>/layout.yml` exists (the owner's hand placement), the build uses its positions and
 sizes; see "Hand placement" in [data-format.md](data-format.md). Never delete or rewrite it when the
 content changes: a new component is placed beside the arranged ones and `validate.py` names it.
-To arrange it, open the page with `?edit=1` ("Edit mode" in [data-format.md](data-format.md)); Save
-writes `layout.yml` (to the studio server, or as a download to put next to `diagram.yml`).
+To arrange it, run `python3 scripts/studio.py diagrams/<name>/diagram.yml` (`--host tailscale` to open it
+from another machine) and give the owner the address it prints. It stops after the first good Save, with
+`layout.yml` written and `index.html` rebuilt, so run it in the background and wait for it to exit; then
+run `preview.cjs` again. A Save the validator rejects changes nothing and the page shows why. Without the
+studio, `?edit=1` on the built page downloads `layout.yml` instead ("Edit mode" in
+[data-format.md](data-format.md)).
 
 **Embedding** in a site (Jekyll, Hugo, MkDocs, Docusaurus, a wiki): copy `index.html` into the site's
 static files and embed it with

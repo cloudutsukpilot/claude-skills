@@ -2,6 +2,23 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.18.0 — 2026-12-04
+
+The diagram studio: `scripts/studio.py` serves one diagram in edit mode and saves what was arranged.
+(Step 3 of the diagram studio, `docs/plans/diagram-studio.md`.)
+
+- `python3 scripts/studio.py diagrams/<name>/diagram.yml [--host 127.0.0.1 | tailscale | 0.0.0.0] [--port 8940]`
+  builds the page and serves it; `/` opens `index.html?edit=1`. Python standard library only.
+- Save POSTs to `/__studio/layout`: the studio checks the file with `validate.py --layout` on a temporary copy,
+  replaces `layout.yml` only if it passes, rebuilds `index.html`, and answers `{"message": …}` for the toolbar.
+  A rejected Save answers 422 with the validator's errors and changes nothing.
+- It stops after the first good Save (exit 0), so a skill can start it in the background and wait;
+  `--keep-running` keeps it up for more rounds.
+- No login: it serves only the built page (never the folder), accepts a Save only from its own page (Origin
+  check), only as text up to 1 MB, and binds to 127.0.0.1 unless told otherwise.
+- `edit-check.cjs --studio 1` runs the edit-mode check against a running studio instead of a stub; added to
+  the pre-PR checks.
+
 ## interactive-diagrams 1.17.0 — 2026-12-03
 
 Edit mode: arrange a built diagram in the browser and save the arrangement as `layout.yml`. (Step 2 of the

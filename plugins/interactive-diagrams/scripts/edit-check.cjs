@@ -2,11 +2,15 @@
 /*
  * Browser check of edit mode (the diagram studio): open the web-shop example with ?edit=1 and select,
  * drag, scale, undo/redo, nudge, open and close a group, move and resize an open group, and save
- * (the POST to __studio/layout is answered here, so no server is needed). Reader mode must show no
- * edit toolbar. Writes the saved layout.yml and screenshots to --out.
+ * (the POST to __studio/layout is answered here, so no server is needed; with --studio 1 it goes to a
+ * running studio.py, which must answer "Saved layout.yml ..."). Reader mode must show no edit toolbar.
+ * Writes the saved layout.yml and screenshots to --out.
  *
  *   python3 -m http.server -d plugins/interactive-diagrams/examples 8931 &
  *   CHROME=$CHROME node edit-check.cjs --url http://127.0.0.1:8931/web-shop/index.html --out <dir>
+ *
+ *   python3 studio.py <copy of web-shop>/diagram.yml --port 8940 --keep-running &
+ *   CHROME=$CHROME node edit-check.cjs --url http://127.0.0.1:8940/index.html --out <dir> --studio 1
  *
  * Needs an http(s) page (Save does not POST from file://). Exit code 1 on any failure.
  */
@@ -17,7 +21,7 @@ const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), [])
 );
 if (!args.url || !args.out) {
-  console.error('usage: edit-check.cjs --url URL --out DIR [--chrome PATH]');
+  console.error('usage: edit-check.cjs --url URL --out DIR [--chrome PATH] [--studio 1]');
   process.exit(2);
 }
 const work = args.work || process.env.DIAGRAM_TOOLS_DIR || path.join(os.homedir(), '.cache', 'interactive-diagrams');
@@ -32,7 +36,12 @@ const check = (ok, msg) => { console.log(`${ok ? '  ok  ' : '  FAIL'} ${msg}`); 
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   let posted = null;
-  await page.route('**/__studio/layout', (r) => { posted = r.request().postData(); r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: 'Saved by test' }) }); });
+  const studio = Boolean(args.studio);
+  await page.route('**/__studio/layout', (r) => {
+    posted = r.request().postData();
+    if (studio) return r.continue();
+    return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: 'Saved by test' }) });
+  });
   await page.goto(url + '?edit=1');
   await page.waitForSelector('.dgm.is-ready');
   await page.waitForTimeout(600);
@@ -113,9 +122,10 @@ const check = (ok, msg) => { console.log(`${ok ? '  ok  ' : '  FAIL'} ${msg}`); 
   const shown = await Promise.all(['customer', 'edge', 'apps', 'payments'].map(async (id) => [id, await box(id)]));
   // save
   await page.keyboard.press('Control+s');
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => !/^(Unsaved|Saving)/.test(document.querySelector('.dgm-editbar-status').textContent), null, { timeout: 30000 }).catch(() => {});
   check(posted && /containers:/.test(posted) && /customer: \{x: -?\d/.test(posted), 'Ctrl+S posts layout.yml to the studio');
-  check((await page.textContent('.dgm-editbar-status')) === 'Saved by test', 'status shows the server message');
+  const said = await page.textContent('.dgm-editbar-status');
+  check(studio ? said.startsWith('Saved layout.yml') : said === 'Saved by test', `status shows the server message (${said})`);
   if (posted) fs.writeFileSync(`${out}/layout.yml`, posted);
   fs.writeFileSync(`${out}/shown.json`, JSON.stringify(Object.fromEntries(shown)));
   // reader mode: nothing new
