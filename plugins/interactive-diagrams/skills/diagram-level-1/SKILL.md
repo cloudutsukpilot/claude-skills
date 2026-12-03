@@ -34,7 +34,9 @@ standard layout, commands and checks every level shares.
 
 Topic, scope and the source of truth (docs, code, IaC, manifests the user points at). Ask for what is
 missing in one message: the main components and where they run, how they connect (protocol, port),
-hostnames and consoles. Never invent a fact.
+hostnames and consoles, the region and network (VNet/VPC, subnets), which data is sensitive (PHI,
+PII, card data) and where it rests, replicas and failover, and who owns the diagram. Never invent a
+fact.
 
 ## 2. Model
 
@@ -46,6 +48,13 @@ Default ports: `PLUGIN/reference/protocols-ports.md`.
 `PLUGIN/reference/structure.md`): cloud provider → its services and clusters → cluster control plane
 and one group per namespace → pod; one group per SaaS vendor; on-prem in its own group; only people at
 the top level on their own.
+
+**Boundaries and data:** name the region and, where the facts give it, the network (VNet/VPC,
+subnet, `boundary: network`); put `trust:` on each zone and `via:` on every arrow that crosses one;
+mark stores and arrows with the `data:` classes they hold or carry; add `ha:` where replicas, zones
+or failover are known ("Boundaries, data and availability" in `PLUGIN/reference/structure.md`).
+**Legend, metadata, glossary:** add `meta:` (scope, as_of, owner, sources) and a `glossary:` for
+every acronym `validate.py` lists.
 
 **Shape:** plan a rectangle, not a strip ("Shape" in `PLUGIN/reference/structure.md`): place groups
 by their open size, stack big sibling groups with `direction: down`, wrap a top row of more than about

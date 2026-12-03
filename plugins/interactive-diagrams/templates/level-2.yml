@@ -24,6 +24,16 @@ certs:
     trust: "Public chain in the backend's CA bundle"
 levels: [Context, Containers]   # one name per level; add one per extra layer of children
 
+meta:
+  scope: "<What the diagram covers, and what it leaves out.>"
+  as_of: <YYYY-MM-DD, the day the facts were checked>
+  owner: "<Team or role that keeps it current>"
+  sources: ["<doc or repo path the facts come from>"]
+glossary:
+  <ACRONYM>: "<What it stands for, and what it is here.>"
+# data_classes:                 # when the system handles sensitive data
+#   phi: {label: PHI, color: rose, note: "<What it covers and the rule for it.>"}
+
 nodes:
   - id: user
     label: <User>

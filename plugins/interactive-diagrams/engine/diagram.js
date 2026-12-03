@@ -200,6 +200,17 @@
   const FACTS = ['summary', 'how', 'where', 'when', 'url', 'api'];
   const CERT_KEYS = ['label', 'type', 'by', 'issuer', 'key', 'valid', 'stored', 'trust', 'note'];
   const STATUS = { built: 'Built', planned: 'Planned', deferred: 'Deferred', external: 'External' };
+  // Trust zones (`trust:` on a group): a tag on the group's header and a legend entry. An arrow between
+  // two zones names the gateway it passes through in `via:`.
+  const TRUST = { internet: ['Internet', '#ef4444'], partner: ['Partner network', '#f97316'], corporate: ['Corporate network', '#8b5cf6'], private: ['Private network', '#16a34a'] };
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  // `ha:` on a component: replicas and availability zones as a short badge, e.g. "×2 · 3 zones".
+  const haText = (ha) => {
+    if (!ha || typeof ha !== 'object') return '';
+    const r = ha.replicas != null ? `×${ha.replicas}` : '';
+    const z = ha.zones != null ? `${ha.zones} zone${ha.zones === 1 ? '' : 's'}` : '';
+    return [r, z].filter(Boolean).join(' · ');
+  };
   const hasInfo = (n) => !!(n.detail || n.config || n.facts);
 
   // Small, safe Markdown: paragraphs, lists, **bold**, *italic*, `code`, [links](url). HTML is escaped.
@@ -767,6 +778,12 @@
         return { ...e, id: e.id || `e${i}`, kind: kindOf(e), viewList: vl, mainFlow: !vl.length || !!e.main };
       });
       this.edgeById = new Map(this.edges.map((e) => [e.id, e]));
+      // Data classes (`data_classes:` at the top, `data:` on components and arrows): PHI, PII, card data …
+      this.classes = new Map(Object.entries(d.data_classes || {}).map(([id, c]) => [id, { id, label: c.label || id, note: c.note || '', c: colorOf(c.color || 'rose') }]));
+      this.dataOf = (x) => [].concat(x?.data ?? []).map((id) => this.classes.get(id)).filter(Boolean);
+      // Glossary: every term is explained where it appears in a panel, a card or a step.
+      const terms = Object.keys(d.glossary || {}).sort((a, b) => b.length - a.length);
+      this.gloss = terms.length ? { map: d.glossary, re: new RegExp(`(?<![\\w-])(${terms.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'g') } : null;
       // Planned and deferred components get the warn tone unless they set their own.
       for (const n of this.nodes.values()) if (!n.tone && (n.status === 'planned' || n.status === 'deferred')) n.tone = 'warn';
       // Colours: explicit, tone, icon role, else by top-level position.
@@ -883,12 +900,37 @@
       });
       this.updateLevelLabel();
 
-      // Legend.
+      // Legend: every piece of notation the diagram uses, and nothing it doesn't.
       this.legend = r.querySelector('.dgm-legend');
       const used = new Set(this.edges.map((e) => e.kind).filter(Boolean));
-      for (const k of Object.keys(KINDS).filter((x) => used.has(x))) {
-        const s = html('span', '', this.legend, KINDS[k][1]);
-        s.style.setProperty('--dgm-e', KINDS[k][0]);
+      const item = (text, cls, colour, title) => {
+        const s = html('span', cls || '', this.legend, text);
+        if (colour) s.style.setProperty('--dgm-e', colour);
+        if (title) s.title = title;
+        return s;
+      };
+      for (const k of Object.keys(KINDS).filter((x) => used.has(x))) item(KINDS[k][1], '', KINDS[k][0]);
+      const all = [...this.nodes.values()];
+      if (all.some((n) => n.status === 'planned' || n.status === 'deferred')) item('Planned or deferred', 'dgm-lg-ring', TONE_C.warn);
+      if (this.edges.some((e) => e.dashed)) item('Dashed arrow: optional or not built yet', 'dgm-lg-dash');
+      if (all.some((n) => n.boundary === 'network')) item('Network boundary (VNet, VPC, subnet)', 'dgm-lg-box');
+      for (const [k, [label, c]] of Object.entries(TRUST)) if (all.some((n) => n.trust === k)) item(`Trust: ${label}`, 'dgm-lg-tag', c);
+      for (const c of this.classes.values()) item(c.label, 'dgm-lg-data', c.c, c.note);
+      if (all.some((n) => haText(n.ha))) item('Replicas · availability zones', 'dgm-lg-ha');
+      if (this.edges.some((e) => e.via)) item('Crosses a trust boundary: see "Via" on the arrow', 'dgm-lg-via');
+
+      // Footer: scope, as of, owner and sources (`meta:`).
+      const meta = this.data.meta;
+      const foot = r.querySelector('.dgm-meta');
+      if (meta && foot) {
+        const inl = (s) => markdown(String(s)).replace(/^<p>|<\/p>$/g, '');
+        const day = (s) => {
+          const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
+          return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : String(s);
+        };
+        const src = [].concat(meta.sources ?? []).map((x) => (x && typeof x === 'object' ? Object.entries(x).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(l)}</a>`).join(', ') : inl(x)));
+        const parts = [meta.scope && `<span><b>Scope</b> ${inl(meta.scope)}</span>`, meta.as_of && `<span><b>As of</b> ${esc(day(meta.as_of))}</span>`, meta.owner && `<span><b>Owner</b> ${inl(meta.owner)}</span>`, src.length && `<span><b>Sources</b> ${src.join(' · ')}</span>`].filter(Boolean);
+        foot.innerHTML = parts.join('');
       }
 
       // Side panel and hover card.
@@ -903,6 +945,15 @@
       this.bindFullscreen();
       this.buildViews();
       this.buildTour();
+      if (this.gloss) {
+        const g = this.menu('glossary', 'Glossary', 'Terms used in this diagram');
+        const dl = html('dl', 'dgm-glossary', g);
+        for (const k of Object.keys(this.gloss.map).sort((a, b) => a.localeCompare(b))) {
+          html('dt', '', dl, k);
+          html('dd', '', dl, String(this.gloss.map[k]));
+        }
+        this.root.querySelector('.dgm-menu-glossary')?.classList.add('is-closed');
+      }
       this.bindSideToggle();
     }
 
@@ -1097,9 +1148,15 @@
     }
 
     // ---------------------------------------------------------------- layout
+    // `sub` is the panel's subtitle; the canvas shows only the icon and the name, unless the diagram sets
+    // `subs: canvas` (the old look).
+    subOnCanvas(n) {
+      return this.data.subs === 'canvas' && n.sub;
+    }
+
     leafSize(n) {
       const lines = wrap(n.label, 16);
-      const sub = n.sub ? wrap(n.sub, 20) : [];
+      const sub = this.subOnCanvas(n) ? wrap(n.sub, 20) : [];
       const w = Math.max(DISC + 34, ...lines.map((l) => l.length * 7.6 + 14), ...sub.map((l) => l.length * 6.9 + 14));
       const h = 6 + DISC + 10 + lines.length * 16 + sub.length * 14 + 6;
       return { w: Math.ceil(w), h: Math.ceil(h), lines, sub };
@@ -1318,7 +1375,7 @@
         y0 -= TOP;
         y1 += BOTTOM;
         // Wide enough for the header (icon, label, sub, info and collapse buttons), as in the ELK layout.
-        const minW = Math.ceil(Math.max(String(n.label).length * 8, String(n.sub || '').length * 6.8) + 110);
+        const minW = Math.ceil(Math.max(String(n.label).length * 8, String(this.subOnCanvas(n) || '').length * 6.8) + 110);
         if (x1 - x0 < minW) {
           // A flow group grows right and down from its closed box; any other group around its center.
           if (this.isFlow(n.id)) x1 = x0 + minW;
@@ -1521,7 +1578,7 @@
               'elk.direction': (n.direction || 'right').toUpperCase(),
               // Wide enough for the header (icon, label, sub, info and collapse buttons).
               'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-              'elk.nodeSize.minimum': `(${Math.ceil(Math.max(String(n.label).length * 8, String(n.sub || '').length * 6.8) + 110)}, 80)`
+              'elk.nodeSize.minimum': `(${Math.ceil(Math.max(String(n.label).length * 8, String(this.subOnCanvas(n) || '').length * 6.8) + 110)}, 80)`
             },
             children: n.kids.filter((k) => this.shown(k)).map((k) => build(k, n.id)),
             edges: []
@@ -1891,6 +1948,23 @@
         make('circle', { r: 8 }, b);
         make('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, b).textContent = 'i';
       }
+      // Badges on the disc: what it holds (data classes, from its children too when it is closed) at the
+      // lower right, replicas and zones at the upper left, so neighbours' badges never meet.
+      const held = new Map();
+      const collect = (x) => {
+        this.dataOf(x).forEach((c) => held.set(c.id, c));
+        x.kids.forEach(collect);
+      };
+      collect(n);
+      const tag = (text, x, y, cls, colour, anchor) => {
+        const w = text.length * 5.9 + 10;
+        const b = make('g', { class: `dgm-nbadge ${cls}`, transform: `translate(${anchor === 'end' ? x - w : x}, ${y})`, style: colour ? `--dgm-d: ${colour}` : '' }, g);
+        make('rect', { x: 0, y: 0, width: w, height: 14, rx: 7 }, b);
+        make('text', { x: w / 2, y: 7, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, b).textContent = text;
+      };
+      if (held.size) tag([...held.values()].map((c) => c.label).join(' '), cx + DISC / 2 + 4, cy + DISC / 2 - 9, 'dgm-nbadge-data', [...held.values()][0].c, 'start');
+      const hat = haText(n.ha);
+      if (hat) tag(hat, cx - DISC / 2 + 6, cy - DISC / 2 - 5, 'dgm-nbadge-ha', null, 'end');
       const act = () => (n.kids.length ? this.toggle(n.id) : this.openPanel(n));
       g.addEventListener('click', (ev) => {
         if (this.dragged) return;
@@ -1909,7 +1983,7 @@
     }
 
     drawGroup(n) {
-      const g = make('g', { class: 'dgm-group', style: `--dgm-c: ${n.c}`, 'data-id': n.id }, this.groupLayer);
+      const g = make('g', { class: 'dgm-group' + (n.boundary === 'network' ? ' is-network' : ''), style: `--dgm-c: ${n.c}`, 'data-id': n.id }, this.groupLayer);
       make('rect', { class: 'dgm-frame', x: 0, y: 0, rx: 16 }, g);
       const head = make('g', { class: 'dgm-head', tabindex: 0, role: 'button', 'aria-label': `${n.label}: collapse` }, g);
       make('rect', { class: 'dgm-head-hit', x: 0, y: 0, width: 260, height: 40, rx: 14 }, head);
@@ -1917,7 +1991,7 @@
       this.drawIcon(head, n.icon || 'cluster', 24, 22, isLogo(n.icon) ? 18 : 17);
       const t = make('text', { class: 'dgm-head-label', x: 46, y: 21 }, head);
       t.textContent = n.label;
-      if (n.sub) make('text', { class: 'dgm-head-sub', x: 46, y: 35 }, head).textContent = n.sub;
+      if (this.subOnCanvas(n)) make('text', { class: 'dgm-head-sub', x: 46, y: 35 }, head).textContent = n.sub;
       const tog = make('g', { class: 'dgm-toggle' }, g);
       make('circle', { r: 10 }, tog);
       make('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, tog).textContent = '−';
@@ -1944,11 +2018,30 @@
         });
         g._info = info;
       }
+      // Tags on the frame's top edge: the trust zone, then the data classes the group itself holds.
+      const tags = [];
+      if (n.trust && TRUST[n.trust]) tags.push([TRUST[n.trust][0], TRUST[n.trust][1], 'dgm-gtag-trust']);
+      for (const c of this.dataOf(n)) tags.push([c.label, c.c, 'dgm-gtag-data']);
+      g._tags = tags.map(([text, colour, cls]) => {
+        const w = text.length * 6.1 + 14;
+        const t = make('g', { class: `dgm-gtag ${cls}`, style: `--dgm-d: ${colour}` }, g);
+        make('rect', { x: 0, y: -9, width: w, height: 18, rx: 9 }, t);
+        make('text', { x: w / 2, y: 0, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, t).textContent = text;
+        t._w = w;
+        return t;
+      });
       return g;
     }
 
     sizeGroup(el, n, p) {
       if (el._info) el._info.setAttribute('transform', `translate(${p.w - 46}, 22)`);
+      // Tags sit on the frame's top edge, right-aligned, clear of the title and the header buttons.
+      let x = p.w - 14;
+      for (const t of el._tags || []) {
+        x -= t._w;
+        t.setAttribute('transform', `translate(${Math.max(14, x)}, 0)`);
+        x -= 6;
+      }
     }
 
     drawEdge(v, pe) {
@@ -1987,6 +2080,21 @@
         pill = make('g', { class: 'dgm-pill' + (inView ? ' is-view' : ''), transform: `translate(${at.x},${at.y})`, style: colour ? `--dgm-e: ${colour}` : '' }, this.pillLayer);
         make('rect', { x: -w / 2, y: -10, width: w, height: 20, rx: 10 }, pill);
         make('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, pill).textContent = text;
+      }
+      // Data classes the arrow carries: a coloured tag on the right of its pill.
+      const carried = [...new Map(v.list.flatMap((e) => this.dataOf(e)).map((c) => [c.id, c])).values()];
+      if (carried.length) {
+        if (!pill) {
+          const at = pe.label ? nearestOnPath(m, pe.label.x, pe.label.y) : pointAt(m, m.total / 2);
+          pillAt = at;
+          pill = make('g', { class: 'dgm-pill dgm-pill-bare', transform: `translate(${at.x},${at.y})` }, this.pillLayer);
+        }
+        const w0 = text ? text.length * 6.8 + 14 : 0;
+        const dt = carried.map((c) => c.label).join(' ');
+        const w = dt.length * 6.2 + 10;
+        const b = make('g', { class: 'dgm-pill-data', style: `--dgm-d: ${carried[0].c}`, transform: `translate(${text ? w0 / 2 + 3 : -w / 2}, 0)` }, pill);
+        make('rect', { x: 0, y: -8, width: w, height: 16, rx: 8 }, b);
+        make('text', { x: w / 2, y: 0, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, b).textContent = dt;
       }
       let lab = null;
       if (e0.label && v.list.length === 1) {
@@ -2039,7 +2147,7 @@
         const kind = e.kind ? KINDS[e.kind][1] : '';
         const proto = [e.proto, e.port != null ? `port ${e.port}` : null].filter(Boolean).join(', ');
         const ends = v.list.length > 1 ? `<span class="dgm-card-ends">${esc(this.nodes.get(e.from).label)} → ${esc(this.nodes.get(e.to).label)}</span>` : '';
-        parts.push(`<div class="dgm-card-row" style="--dgm-e:${e.kind ? KINDS[e.kind][0] : 'var(--dgm-muted)'}">${ends}<span class="dgm-card-proto">${esc(proto || e.label || 'link')}</span>${kind ? `<span class="dgm-card-kind">${esc(kind)}</span>` : ''}${e.label && proto ? `<span class="dgm-card-label">${esc(e.label)}</span>` : ''}${e.why ? `<div class="dgm-card-why">${markdown(e.why)}</div>` : ''}${e.detail ? `<div class="dgm-card-note">${markdown(e.detail)}</div>` : ''}${panel ? '' : this.certsHTML(e, false)}</div>`);
+        parts.push(`<div class="dgm-card-row" style="--dgm-e:${e.kind ? KINDS[e.kind][0] : 'var(--dgm-muted)'}">${ends}<span class="dgm-card-proto">${esc(proto || e.label || 'link')}</span>${kind ? `<span class="dgm-card-kind">${esc(kind)}</span>` : ''}${e.label && proto ? `<span class="dgm-card-label">${esc(e.label)}</span>` : ''}${e.why ? `<div class="dgm-card-why">${markdown(e.why)}</div>` : ''}${e.detail ? `<div class="dgm-card-note">${markdown(e.detail)}</div>` : ''}${this.dataOf(e).length ? `<div class="dgm-card-data"><b>Carries</b> ${this.dataOf(e).map((c) => `<i style="--dgm-d:${c.c}" title="${esc(c.note)}">${esc(c.label)}</i>`).join(' ')}</div>` : ''}${e.via ? `<div class="dgm-card-via"><b>Via</b> ${markdown(String(e.via)).replace(/^<p>|<\/p>$/g, '')}</div>` : ''}${panel ? '' : this.certsHTML(e, false)}</div>`);
       }
       const cards = v.list.length === 1 ? cardsFor(v.list[0]) : [];
       if (cards.length && panel) parts.push(this.exchangeHTML(cards, a.label, b.label));
@@ -2184,6 +2292,7 @@
       clearTimeout(this.cardTimer);
       if (this.cardKey !== v.key) {
         this.card.innerHTML = this.cardHTML(v);
+        this.glossify(this.card);
         this.cardKey = v.key;
       }
       this.card.hidden = false;
@@ -2209,6 +2318,48 @@
       for (const { g } of this.edgeEls?.values() || []) g.classList.remove('is-hot');
     }
 
+    // Wraps every glossary term in the element's text in <abbr title="meaning">, outside code and links.
+    glossify(el) {
+      if (!this.gloss || !el) return el;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+        acceptNode: (x) => (x.parentElement.closest('code, pre, abbr, a, button, script') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+      });
+      const hits = [];
+      const probe = new RegExp(this.gloss.re.source);
+      for (let x = walker.nextNode(); x; x = walker.nextNode()) if (probe.test(x.nodeValue)) hits.push(x);
+      for (const x of hits) {
+        this.gloss.re.lastIndex = 0;
+        const frag = document.createDocumentFragment();
+        let at = 0;
+        for (const m of x.nodeValue.matchAll(this.gloss.re)) {
+          frag.append(x.nodeValue.slice(at, m.index));
+          const a = document.createElement('abbr');
+          a.className = 'dgm-abbr';
+          a.title = String(this.gloss.map[m[1]]);
+          a.textContent = m[1];
+          frag.append(a);
+          at = m.index + m[1].length;
+        }
+        frag.append(x.nodeValue.slice(at));
+        x.replaceWith(frag);
+      }
+      this.gloss.re.lastIndex = 0;
+      return el;
+    }
+
+    // Chips for what a component holds and how it is made highly available (`data:`, `ha:`).
+    holdsHTML(n) {
+      const chips = [];
+      const data = this.dataOf(n);
+      if (data.length) chips.push(`<span class="dgm-chip dgm-chip-data" title="${esc(data.map((c) => c.note).filter(Boolean).join(' '))}"><b>Holds</b> ${data.map((c) => `<i style="--dgm-d:${c.c}">${esc(c.label)}</i>`).join(' ')}</span>`);
+      const ha = n.ha && typeof n.ha === 'object' ? n.ha : null;
+      if (ha?.replicas != null) chips.push(`<span class="dgm-chip"><b>Replicas</b> ${esc(ha.replicas)}</span>`);
+      if (ha?.zones != null) chips.push(`<span class="dgm-chip"><b>Zones</b> ${esc(ha.zones)}</span>`);
+      if (ha?.dr) chips.push(`<span class="dgm-chip"><b>DR</b> ${esc(ha.dr)}</span>`);
+      if (n.trust && TRUST[n.trust]) chips.push(`<span class="dgm-chip"><b>Trust</b> ${esc(TRUST[n.trust][0])}</span>`);
+      return chips.length ? `<div class="dgm-chips dgm-holds">${chips.join('')}</div>` : '';
+    }
+
     openPanel(n) {
       this.endInspect();
       const body = this.panel.querySelector('.dgm-panel-body');
@@ -2216,8 +2367,8 @@
       const links = this.edges.filter((e) => e.from === n.id || e.to === n.id);
       const badge = STATUS[n.status] ? `<span class="dgm-status dgm-status-${n.status}">${STATUS[n.status]}${n.phase != null ? ` · phase ${esc(n.phase)}` : ''}</span>` : '';
       let h = `<div class="dgm-crumbs">${crumbs.join(' › ')}</div><div class="dgm-panel-head"><h4 style="--dgm-c:${n.c}">${esc(n.label)}</h4>${badge}</div>`;
-      // With facts, the badge and chips carry what the canvas sub-label says, so it is not repeated.
-      if (n.sub && !n.facts) h += `<div class="dgm-panel-sub">${esc(n.sub)}</div>`;
+      if (n.sub) h += `<div class="dgm-panel-sub">${esc(n.sub)}</div>`;
+      h += this.holdsHTML(n);
       if (n.facts) h += this.factsHTML(n.facts);
       if (n.detail) h += `<div class="dgm-md${n.facts ? ' dgm-notes' : ''}">${markdown(n.detail)}</div>`;
       if (n.config) {
@@ -2234,6 +2385,7 @@
         h += '</ul></div>';
       }
       body.innerHTML = h;
+      this.glossify(body);
       body.querySelectorAll('.dgm-copy-api').forEach((b) => b.addEventListener('click', () => navigator.clipboard?.writeText(b.dataset.copy).then(() => (b.textContent = 'Copied'))));
       body.querySelector('.dgm-copy')?.addEventListener('click', (ev) => {
         const code = body.querySelector('.dgm-config code').textContent;
@@ -2275,6 +2427,7 @@
       this.endInspect();
       const body = this.panel.querySelector('.dgm-panel-body');
       body.innerHTML = this.cardHTML(v, true);
+      this.glossify(body);
       this.playExchange(body);
       this.panel.hidden = false;
       this.root.classList.add('has-panel');

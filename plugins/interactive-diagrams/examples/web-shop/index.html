@@ -1005,6 +1005,159 @@ h1 { color: var(--dgm-host-heading); font-size: 1.35rem; margin: 0.25rem 0 0; }
   list-style: none;
 }
 
+.dgm-legend span.dgm-lg-ring::before {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  background: none;
+  border: 2px dashed var(--dgm-e);
+}
+.dgm-legend span.dgm-lg-dash::before {
+  background: none;
+  border-top: 2px dashed var(--dgm-muted);
+  height: 0;
+}
+.dgm-legend span.dgm-lg-box::before {
+  width: 1rem;
+  height: 0.75rem;
+  background: none;
+  border: 1.5px dashed var(--dgm-muted);
+  border-radius: 3px;
+}
+.dgm-legend span.dgm-lg-tag::before, .dgm-legend span.dgm-lg-data::before {
+  width: 1rem;
+  height: 0.7rem;
+  border-radius: 0.35rem;
+}
+.dgm-legend span.dgm-lg-tag::before {
+  background: color-mix(in srgb, var(--dgm-e) 18%, var(--dgm-host-bg));
+  border: 1.5px solid var(--dgm-e);
+}
+.dgm-legend span.dgm-lg-ha::before {
+  width: 1rem;
+  height: 0.7rem;
+  border-radius: 0.35rem;
+  background: var(--dgm-soft);
+  border: 1px solid var(--dgm-border);
+}
+.dgm-legend span.dgm-lg-via::before {
+  background: repeating-linear-gradient(90deg, var(--dgm-muted) 0 4px, transparent 4px 6px);
+}
+.dgm-legend span[title] {
+  cursor: help;
+}
+
+.dgm-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 1.1rem;
+  margin-top: 0.35rem;
+  color: var(--dgm-muted);
+  font-size: 0.75rem;
+}
+.dgm-meta:empty {
+  display: none;
+}
+.dgm-meta b {
+  color: var(--dgm-ink);
+  font-weight: 600;
+  margin-right: 0.2rem;
+}
+.dgm-meta a {
+  color: inherit;
+}
+
+.dgm-glossary {
+  margin: 0;
+  padding: 0.2rem 0.6rem 0.5rem;
+  font-size: 0.78rem;
+}
+.dgm-glossary dt {
+  color: var(--dgm-ink);
+  font-weight: 600;
+  margin-top: 0.35rem;
+}
+.dgm-glossary dd {
+  margin: 0;
+  color: var(--dgm-muted);
+}
+
+abbr.dgm-abbr {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: help;
+}
+
+.dgm-group.is-network .dgm-frame {
+  stroke-dasharray: 7 4;
+  stroke-width: 1.6;
+}
+
+.dgm-gtag, .dgm-nbadge, .dgm-pill-data {
+  pointer-events: none;
+}
+.dgm-gtag text, .dgm-nbadge text, .dgm-pill-data text {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.dgm-gtag rect {
+  fill: color-mix(in srgb, var(--dgm-d) 14%, var(--dgm-host-bg));
+  stroke: var(--dgm-d);
+  stroke-width: 1.2;
+}
+.dgm-gtag text {
+  fill: color-mix(in srgb, var(--dgm-d) 80%, var(--dgm-ink));
+}
+
+.dgm-nbadge text {
+  font-size: 9px;
+}
+
+.dgm-nbadge-data rect, .dgm-pill-data rect {
+  fill: var(--dgm-d);
+}
+
+.dgm-nbadge-data text, .dgm-pill-data text {
+  fill: #fff;
+}
+
+.dgm-pill-data text {
+  font-size: 9.5px;
+}
+
+.dgm-nbadge-ha rect {
+  fill: var(--dgm-soft);
+  stroke: var(--dgm-border);
+}
+
+.dgm-nbadge-ha text {
+  fill: var(--dgm-ink);
+}
+
+.dgm-card-data i, .dgm-card-via i, .dgm-chip-data i {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: 0.6rem;
+  background: var(--dgm-d);
+  color: #fff;
+  font-style: normal;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.dgm-card-data, .dgm-card-via {
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+}
+.dgm-card-data b, .dgm-card-via b {
+  margin-right: 0.3rem;
+}
+
+.dgm-holds {
+  margin-bottom: 0.4rem;
+}
+
 .dgm-legend {
   display: flex;
   flex-wrap: wrap;
@@ -1990,6 +2143,7 @@ body.dgm-full-open {
 </div>
 </div>
 <div class="dgm-legend"></div>
+<div class="dgm-meta"></div>
 <figcaption class="dgm-caption" aria-live="polite" hidden><span class="dgm-counter"></span> <strong class="dgm-step-title"></strong> <span class="dgm-step-text"></span></figcaption>
 <div class="dgm-fallback">
 <p><strong>Example web shop</strong></p>
@@ -2016,7 +2170,7 @@ body.dgm-full-open {
 <li><strong>Send the email</strong>: The worker reads the event and posts the email over HTTPS.</li>
 </ol>
 </div>
-<script type="application/json" class="dgm-data">{"title": "Example web shop", "description": "A fictional three-tier shop: CDN at the edge, a web app and API on Kubernetes, PostgreSQL and Redis behind them, a card payment provider and an email service outside.", "level": 1, "levels": ["Context", "Containers", "Components"], "accent": "#38BDF8", "accent2": "#8B5CF6", "views": [{"id": "observability", "label": "Observability", "icon": "chart"}, {"id": "security", "label": "Security", "icon": "lock"}], "certs": {"pub-shop": {"label": "shop.example.com", "type": "public", "by": "The CDN edge (TLS ends there)", "issuer": "A public CA through the CDN's managed certificates", "valid": "90 days; the CDN renews it automatically", "trust": "Public chain: every browser trusts the root"}, "pub-origin": {"label": "origin.shop.example.com", "type": "public", "by": "The ingress controller in the cluster", "issuer": "Let's Encrypt via cert-manager (ACME HTTP-01)", "valid": "90 days; cert-manager renews it 30 days before expiry", "stored": "Kubernetes Secret `shop/origin-tls`", "trust": "Public chain; the CDN validates the origin certificate"}, "pub-payments": {"label": "api.payments.example", "type": "public", "by": "The payment provider's API", "issuer": "The provider's public CA", "valid": "Managed by the provider", "trust": "Public chain in the API container's CA bundle"}, "pub-mail": {"label": "api.mail.example", "type": "public", "by": "The email service's API", "issuer": "The provider's public CA", "valid": "Managed by the provider", "trust": "Public chain in the worker's CA bundle"}}, "nodes": [{"id": "customer", "label": "Customer", "icon": "user", "status": "external", "facts": {"summary": "A shopper in a browser or on a phone, browsing and placing orders.", "how": "Talks only HTTPS to the CDN; never reaches the cluster directly.", "api": "None of its own: a browser on `https://shop.example.com`"}}, {"id": "shop", "direction": "down", "label": "Shop platform", "icon": "cluster", "status": "built", "facts": {"summary": "Everything the shop runs itself: the edge, the apps and their data.", "how": "One Kubernetes cluster behind a CDN; apps are stateless, state lives in PostgreSQL and Redis.", "where": "one region · namespace `shop`", "url": {"Shop": "https://shop.example.com"}}, "children": [{"id": "edge", "label": "Edge", "icon": "globe", "status": "built", "facts": {"summary": "Where the public internet meets the shop: caching and TLS.", "how": "The CDN serves cached pages and forwards the rest to the ingress over HTTPS.", "api": "None of its own: the CDN's dashboard"}, "children": [{"id": "cdn", "label": "CDN", "icon": "cloud", "status": "external", "facts": {"summary": "Caches pages and images close to shoppers and absorbs traffic spikes.", "how": "Terminates TLS for shop.example.com and forwards cache misses to the origin.", "url": {"Shop": "https://shop.example.com"}}}, {"id": "ingress", "label": "Ingress", "icon": "balancer", "status": "built", "facts": {"summary": "The cluster's front door: routes each path to the right service.", "how": "An NGINX ingress controller; `/api` goes to the API, everything else to the web app.", "where": "ns `ingress-nginx`", "api": "`origin.shop.example.com:443`"}}]}, {"id": "apps", "label": "Apps", "icon": "container", "status": "built", "facts": {"summary": "The stateless services that make up the shop.", "how": "Deployments with 2+ replicas each, scaled by CPU.", "where": "ns `shop`", "api": "None of its own: `kubectl -n shop`"}, "children": [{"id": "web", "label": "Web app", "icon": "browser", "status": "built", "facts": {"summary": "Renders the shop's pages on the server.", "how": "A Node.js server that calls the API for products, carts and orders.", "api": "`web.shop.svc:3000`"}}, {"id": "api", "label": "Shop API", "icon": "api", "status": "built", "facts": {"summary": "Owns products, carts and orders, and takes payments.", "how": "A REST API; reads and writes PostgreSQL, caches sessions and carts in Redis.", "api": "`api.shop.svc:8080`"}}, {"id": "worker", "label": "Worker", "icon": "gear", "status": "built", "facts": {"summary": "Does the slow work after an order, so checkout stays fast.", "how": "Consumes order events from a Redis stream and sends confirmation emails.", "when": "always on", "api": "None: it only consumes the `orders` stream"}}]}, {"id": "data", "label": "Data", "icon": "database", "status": "built", "facts": {"summary": "The shop's state: orders, products, sessions.", "how": "Managed PostgreSQL for records, Redis for sessions, carts and the order stream.", "api": "None of its own: see each store"}, "children": [{"id": "pg", "label": "PostgreSQL", "icon": "database", "status": "built", "facts": {"summary": "The system of record for products, customers and orders.", "how": "One primary and one replica; the API connects through a pool.", "api": "`pg.shop.internal:5432`"}}, {"id": "redis", "label": "Redis", "icon": "bolt", "status": "built", "facts": {"summary": "Fast state: sessions, carts and the stream of new orders.", "how": "Keys expire after 24 h; the `orders` stream is read by the worker.", "api": "`redis.shop.svc:6379`"}}]}, {"id": "telemetry", "label": "Telemetry", "icon": "chart", "status": "planned", "phase": 2, "views": ["observability"], "facts": {"summary": "Planned: one place for the apps' logs, metrics and traces.", "how": "An OpenTelemetry collector receiving OTLP from every app.", "api": "Planned: `otel.shop.svc:4317`"}}]}, {"id": "payvendor", "label": "Payment provider", "sub": "SaaS", "icon": "cloud", "status": "external", "facts": {"summary": "The card payment company's hosted platform; the shop only calls its API.", "how": "Runs outside the shop's cloud; reached over the internet with TLS.", "url": {"Site": "https://payments.example"}}, "children": [{"id": "payments", "label": "Payments", "icon": "key", "status": "external", "facts": {"summary": "A card payment provider: the shop never stores card numbers.", "how": "The API creates a payment over HTTPS with an API key; the provider calls back with a webhook.", "url": {"Docs": "https://payments.example"}, "api": "`https://api.payments.example/v1`"}}]}, {"id": "mailvendor", "label": "Email provider", "sub": "SaaS", "icon": "cloud", "status": "external", "facts": {"summary": "The email company's hosted platform; the shop only calls its API.", "how": "Runs outside the shop's cloud; reached over the internet with TLS.", "url": {"Site": "https://mail.example"}}, "children": [{"id": "mail", "label": "Email service", "icon": "mail", "status": "external", "facts": {"summary": "Sends order confirmations so the shop doesn't run a mail server.", "how": "The worker posts each message to its HTTPS API with an API key.", "api": "`https://api.mail.example/v3/send`"}}]}], "edges": [{"id": "c_cdn", "from": "customer", "to": "cdn", "proto": "HTTPS", "port": 443, "label": "browse", "why": "Always on: every page, image and API call from a shopper enters here.", "certs": "pub-shop"}, {"id": "cdn_ing", "from": "cdn", "to": "ingress", "proto": "HTTPS", "port": 443, "label": "cache miss", "why": "On a cache miss or any API call, the CDN forwards the request to the cluster.", "certs": "pub-origin"}, {"id": "ing_web", "from": "ingress", "to": "web", "proto": "HTTP", "port": 3000, "why": "Used for every page request: the ingress routes `/` to the web app.", "certs": {"none": "Plain HTTP inside the cluster; TLS ended at the ingress."}}, {"id": "ing_api", "from": "ingress", "to": "api", "proto": "HTTP", "port": 8080, "why": "Used for `/api` calls from the browser (cart updates, checkout).", "certs": {"none": "Plain HTTP inside the cluster; TLS ended at the ingress."}}, {"id": "web_api", "from": "web", "to": "api", "proto": "HTTP", "port": 8080, "label": "products", "why": "Used while rendering a page: the web app fetches products and the cart.", "certs": {"none": "In-cluster traffic, no service mesh."}}, {"id": "api_pg", "from": "api", "to": "pg", "proto": "PostgreSQL", "port": 5432, "why": "Used for every order and product read or write.", "certs": {"none": "Private network; TLS between the API and PostgreSQL is not enabled in this example."}}, {"id": "api_redis", "from": "api", "to": "redis", "proto": "Redis", "port": 6379, "label": "sessions", "why": "Used on every request to load the session and cart.", "certs": {"none": "In-cluster Redis, plaintext."}}, {"id": "api_stream", "from": "api", "to": "redis", "proto": "Redis", "port": 6379, "label": "order event", "oneway": true, "kind": "event", "why": "Used right after an order is paid: the API adds it to the `orders` stream.", "certs": {"none": "In-cluster Redis, plaintext."}}, {"id": "worker_redis", "from": "worker", "to": "redis", "proto": "Redis", "port": 6379, "label": "XREAD", "stream": true, "why": "Always on: the worker blocks on the `orders` stream for new orders.", "certs": {"none": "In-cluster Redis, plaintext."}}, {"id": "api_pay", "from": "api", "to": "payments", "proto": "HTTPS", "port": 443, "label": "charge", "view": "security", "main": true, "why": "Used at checkout: the API asks the provider to charge the card.", "certs": "pub-payments", "detail": "Authenticated with a secret API key in the `Authorization` header."}, {"id": "pay_hook", "from": "payments", "to": "ingress", "proto": "Webhook", "port": 443, "label": "paid", "oneway": true, "view": "security", "main": true, "why": "Used when a payment settles: the provider tells the shop it is paid.", "certs": "pub-origin", "detail": "Each call is signed; the API checks the signature before trusting it."}, {"id": "ing_hook", "from": "ingress", "to": "api", "proto": "HTTP", "port": 8080, "label": "webhook", "oneway": true, "why": "Used when the payment webhook arrives: the ingress passes it to the API.", "certs": {"none": "Plain HTTP inside the cluster; TLS ended at the ingress."}}, {"id": "worker_mail", "from": "worker", "to": "mail", "proto": "HTTPS", "port": 443, "label": "send", "oneway": true, "why": "Used once per new order: the worker sends the confirmation email.", "certs": "pub-mail"}, {"id": "api_otel", "from": "api", "to": "telemetry", "proto": "OTLP gRPC", "port": 4317, "view": "observability", "why": "Planned: always on, the API exports traces and metrics.", "certs": {"planned": "Planned: not designed yet."}}, {"id": "web_otel", "from": "web", "to": "telemetry", "proto": "OTLP gRPC", "port": 4317, "view": "observability", "why": "Planned: always on, the web app exports traces.", "certs": {"planned": "Planned: not designed yet."}}, {"id": "worker_otel", "from": "worker", "to": "telemetry", "proto": "OTLP gRPC", "port": 4317, "view": "observability", "why": "Planned: always on, the worker exports logs.", "certs": {"planned": "Planned: not designed yet."}}], "scenarios": [{"id": "browse", "title": "Browse a product", "summary": "How a product page reaches the shopper.", "steps": [{"title": "Open the shop", "action": "Customer → CDN: GET /products/mug (443)", "text": "The browser opens the product page over HTTPS; the CDN has no cached copy.", "edges": ["c_cdn"]}, {"title": "Forward to the cluster", "action": "CDN → Ingress → Web app: the page request", "text": "The CDN forwards the miss over HTTPS; the ingress routes `/` to the web app on 3000.", "path": ["cdn_ing", "ing_web"], "detail": "- The CDN has no fresh copy of `/products/mug`, so it opens its own HTTPS connection to the cluster on 443.\n- The ingress ends TLS there and matches the path: `/` goes to the web app, `/api` to the API.\n- Behind the ingress the hop is plain HTTP on port 3000, inside the cluster.\n"}, {"title": "Fetch the product", "action": "Web app ↔ API ↔ PostgreSQL: read the product", "text": "The web app asks the API, which reads the product from PostgreSQL on 5432.", "path": ["web_api", "api_pg", "~api_pg", "~web_api"], "detail": "The web app renders on the server, so it needs the product before it can send any HTML.\n\n- Web app → API: `GET` on port 8080, inside the cluster.\n- API → PostgreSQL: one read on 5432; the answer comes back the same way.\n- Each hop waits for its reply, so a slow database makes the whole page slow.\n"}, {"title": "Page returns", "action": "Web app → Ingress → CDN → Customer: the page", "text": "The rendered page travels back; the CDN caches it for the next shopper.", "path": ["~ing_web", "~cdn_ing", "~c_cdn"], "result": "success", "outcome": "Product page shown", "detail": "- The page goes back hop by hop: web app → ingress → CDN → browser.\n- The CDN keeps a copy, so the next shopper who asks for this page is served from the edge and the cluster never sees the request.\n"}]}, {"id": "checkout", "title": "Place an order", "summary": "Checkout, payment and the confirmation email.", "steps": [{"title": "Press Pay", "action": "Customer → CDN → Ingress → API: POST /api/checkout", "text": "The checkout call passes the CDN and the ingress to the API.", "path": ["c_cdn", "cdn_ing", "ing_api"], "detail": "- Checkout is never cached: the CDN passes `POST /api/checkout` straight to the cluster over HTTPS.\n- The ingress routes `/api` to the API on 8080.\n- Nothing is charged yet; the API first loads the cart (next step).\n", "packets": {"c_cdn": {"summary": "The browser posts the checkout form as JSON, with the session cookie.", "line": "POST /api/checkout HTTP/2", "headers": {"Host": "shop.example.com", "Content-Type": "application/json", "Cookie": "session=\u003csession id>"}, "body": {"cartId": "c_7f3a", "shipping": {"method": "standard", "postcode": "SW1A 1AA"}, "paymentMethod": "pm_card_visa"}, "illustrative": true}}}, {"title": "Load the cart", "action": "API ↔ Redis: read the session and cart", "text": "The API reads the cart from Redis on 6379.", "path": ["api_redis", "~api_redis"]}, {"title": "Charge the card", "action": "API ↔ Payments: create a charge (443)", "text": "The API asks the payment provider to charge the card over HTTPS.", "path": ["api_pay", "~api_pay"], "detail": "- The API calls the payment provider over HTTPS on 443, with a secret API key in the `Authorization` header.\n- The API waits for the provider's answer: the charge is accepted or declined.\n- Settlement comes later, as a webhook (step 6).\n", "packets": {"api_pay": {"summary": "The API asks for a charge of the cart's total, with an idempotency key so a retry never charges twice.", "line": "POST /v1/charges HTTP/1.1", "headers": {"Authorization": "Bearer \u003csecret key>", "Idempotency-Key": "order-1042", "Content-Type": "application/json"}, "body": {"amount": 2400, "currency": "gbp", "payment_method": "pm_card_visa", "metadata": {"order": "1042"}}, "illustrative": true}, "~api_pay": {"line": "HTTP/1.1 200 OK", "headers": {"Content-Type": "application/json"}, "body": {"id": "ch_3Nx…", "status": "succeeded", "amount": 2400, "currency": "gbp"}, "illustrative": true}}}, {"title": "Save the order", "action": "API ↔ PostgreSQL: insert the order", "text": "The order is written to PostgreSQL.", "path": ["api_pg", "~api_pg"], "packets": {"api_pg": {"summary": "One parameterised insert; the values travel separately from the SQL text.", "line": "Parse + Bind + Execute (extended query protocol)", "body": "INSERT INTO orders (id, cart_id, total_pence, status)\nVALUES ($1, $2, $3, 'charged')\nRETURNING id;\n-- $1 = 1042, $2 = 'c_7f3a', $3 = 2400\n", "lang": "sql", "illustrative": true}, "~api_pg": {"line": "CommandComplete: INSERT 0 1", "body": "id\n----\n1042", "lang": "text", "illustrative": true}}}, {"title": "Confirm to the shopper", "action": "API → Ingress → CDN → Customer: order confirmed", "text": "The confirmation page returns the way the request came.", "path": ["~ing_api", "~cdn_ing", "~c_cdn"]}, {"title": "Payment settles", "action": "Payments → Ingress → API: signed webhook", "text": "Later, the provider posts a signed webhook; the API marks the order paid.", "path": ["pay_hook", "ing_hook"], "detail": "- Later the provider posts a webhook to the shop's public address (443).\n- Each call is signed; the API checks the signature before it trusts the call and marks the order paid.\n- It is one-way: nothing travels back to the provider except the HTTP status.\n", "packets": {"pay_hook": {"summary": "The provider says the charge settled; the signature header proves the call came from it.", "line": "POST /api/webhooks/payments HTTP/1.1", "headers": {"Content-Type": "application/json", "Payment-Signature": "t=1764000000,v1=\u003chmac-sha256>"}, "body": {"type": "charge.succeeded", "data": {"id": "ch_3Nx…", "metadata": {"order": "1042"}}}, "illustrative": true}}}, {"title": "Queue the email", "action": "API → Redis: add the order to the stream", "text": "The API adds an event to the `orders` stream and moves on.", "edges": ["api_stream"], "packets": {"api_stream": {"line": "XADD orders * order 1042 email shopper@example.com", "lang": "text", "illustrative": true}}}, {"title": "Send the email", "action": "Worker → Email service: send the confirmation", "text": "The worker reads the event and posts the email over HTTPS.", "edges": ["worker_mail"], "result": "success", "outcome": "Order placed and confirmed"}]}]}</script>
+<script type="application/json" class="dgm-data">{"title": "Example web shop", "description": "A fictional three-tier shop: CDN at the edge, a web app and API on Kubernetes, PostgreSQL and Redis behind them, a card payment provider and an email service outside.", "level": 1, "levels": ["Context", "Containers", "Components"], "accent": "#38BDF8", "accent2": "#8B5CF6", "meta": {"scope": "The shop's runtime: edge, apps, data and the two SaaS providers. Builds and deploys are left out.", "as_of": "2026-12-03", "owner": "Example: the shop's platform team", "sources": ["A fictional example for the interactive-diagrams plugin"]}, "glossary": {"CDN": "Content delivery network: caches pages and images close to shoppers.", "XREAD": "The Redis command that reads new entries from a stream, waiting until one arrives.", "NGINX": "The web server and reverse proxy the ingress controller runs.", "PII": "Personally identifiable information: names, addresses, emails."}, "data_classes": {"pii": {"label": "PII", "color": "violet", "note": "Shoppers' names, addresses and emails. Stored only in PostgreSQL; never in logs."}}, "views": [{"id": "observability", "label": "Observability", "icon": "chart"}, {"id": "security", "label": "Security", "icon": "lock"}], "certs": {"pub-shop": {"label": "shop.example.com", "type": "public", "by": "The CDN edge (TLS ends there)", "issuer": "A public CA through the CDN's managed certificates", "valid": "90 days; the CDN renews it automatically", "trust": "Public chain: every browser trusts the root"}, "pub-origin": {"label": "origin.shop.example.com", "type": "public", "by": "The ingress controller in the cluster", "issuer": "Let's Encrypt via cert-manager (ACME HTTP-01)", "valid": "90 days; cert-manager renews it 30 days before expiry", "stored": "Kubernetes Secret `shop/origin-tls`", "trust": "Public chain; the CDN validates the origin certificate"}, "pub-payments": {"label": "api.payments.example", "type": "public", "by": "The payment provider's API", "issuer": "The provider's public CA", "valid": "Managed by the provider", "trust": "Public chain in the API container's CA bundle"}, "pub-mail": {"label": "api.mail.example", "type": "public", "by": "The email service's API", "issuer": "The provider's public CA", "valid": "Managed by the provider", "trust": "Public chain in the worker's CA bundle"}}, "nodes": [{"id": "customer", "label": "Customer", "icon": "user", "status": "external", "facts": {"summary": "A shopper in a browser or on a phone, browsing and placing orders.", "how": "Talks only HTTPS to the CDN; never reaches the cluster directly.", "api": "None of its own: a browser on `https://shop.example.com`"}}, {"id": "shop", "direction": "down", "label": "Shop platform", "icon": "cluster", "status": "built", "facts": {"summary": "Everything the shop runs itself: the edge, the apps and their data.", "how": "One Kubernetes cluster behind a CDN; apps are stateless, state lives in PostgreSQL and Redis.", "where": "one region · namespace `shop`", "url": {"Shop": "https://shop.example.com"}}, "children": [{"id": "edge", "label": "Edge", "icon": "globe", "status": "built", "facts": {"summary": "Where the public internet meets the shop: caching and TLS.", "how": "The CDN serves cached pages and forwards the rest to the ingress over HTTPS.", "api": "None of its own: the CDN's dashboard"}, "children": [{"id": "cdn", "label": "CDN", "icon": "cloud", "status": "external", "facts": {"summary": "Caches pages and images close to shoppers and absorbs traffic spikes.", "how": "Terminates TLS for shop.example.com and forwards cache misses to the origin.", "url": {"Shop": "https://shop.example.com"}}}, {"id": "ingress", "label": "Ingress", "icon": "balancer", "status": "built", "facts": {"summary": "The cluster's front door: routes each path to the right service.", "how": "An NGINX ingress controller; `/api` goes to the API, everything else to the web app.", "where": "ns `ingress-nginx`", "api": "`origin.shop.example.com:443`"}}]}, {"id": "apps", "trust": "private", "label": "Apps", "icon": "container", "status": "built", "facts": {"summary": "The stateless services that make up the shop.", "how": "Deployments with 2+ replicas each, scaled by CPU.", "where": "ns `shop`", "api": "None of its own: `kubectl -n shop`"}, "children": [{"id": "web", "label": "Web app", "icon": "browser", "status": "built", "facts": {"summary": "Renders the shop's pages on the server.", "how": "A Node.js server that calls the API for products, carts and orders.", "api": "`web.shop.svc:3000`"}}, {"id": "api", "ha": {"replicas": 3}, "label": "Shop API", "icon": "api", "status": "built", "facts": {"summary": "Owns products, carts and orders, and takes payments.", "how": "A REST API; reads and writes PostgreSQL, caches sessions and carts in Redis.", "api": "`api.shop.svc:8080`"}}, {"id": "worker", "label": "Worker", "icon": "gear", "status": "built", "facts": {"summary": "Does the slow work after an order, so checkout stays fast.", "how": "Consumes order events from a Redis stream and sends confirmation emails.", "when": "always on", "api": "None: it only consumes the `orders` stream"}}]}, {"id": "data", "trust": "private", "label": "Data", "icon": "database", "status": "built", "facts": {"summary": "The shop's state: orders, products, sessions.", "how": "Managed PostgreSQL for records, Redis for sessions, carts and the order stream.", "api": "None of its own: see each store"}, "children": [{"id": "pg", "data": ["pii"], "ha": {"replicas": 2, "dr": "Nightly backup to object storage"}, "label": "PostgreSQL", "icon": "database", "status": "built", "facts": {"summary": "The system of record for products, customers and orders.", "how": "One primary and one replica; the API connects through a pool.", "api": "`pg.shop.internal:5432`"}}, {"id": "redis", "label": "Redis", "icon": "bolt", "status": "built", "facts": {"summary": "Fast state: sessions, carts and the stream of new orders.", "how": "Keys expire after 24 h; the `orders` stream is read by the worker.", "api": "`redis.shop.svc:6379`"}}]}, {"id": "telemetry", "label": "Telemetry", "icon": "chart", "status": "planned", "phase": 2, "views": ["observability"], "facts": {"summary": "Planned: one place for the apps' logs, metrics and traces.", "how": "An OpenTelemetry collector receiving OTLP from every app.", "api": "Planned: `otel.shop.svc:4317`"}}]}, {"id": "payvendor", "trust": "internet", "label": "Payment provider", "sub": "SaaS", "icon": "cloud", "status": "external", "facts": {"summary": "The card payment company's hosted platform; the shop only calls its API.", "how": "Runs outside the shop's cloud; reached over the internet with TLS.", "url": {"Site": "https://payments.example"}}, "children": [{"id": "payments", "label": "Payments", "icon": "key", "status": "external", "facts": {"summary": "A card payment provider: the shop never stores card numbers.", "how": "The API creates a payment over HTTPS with an API key; the provider calls back with a webhook.", "url": {"Docs": "https://payments.example"}, "api": "`https://api.payments.example/v1`"}}]}, {"id": "mailvendor", "trust": "internet", "label": "Email provider", "sub": "SaaS", "icon": "cloud", "status": "external", "facts": {"summary": "The email company's hosted platform; the shop only calls its API.", "how": "Runs outside the shop's cloud; reached over the internet with TLS.", "url": {"Site": "https://mail.example"}}, "children": [{"id": "mail", "label": "Email service", "icon": "mail", "status": "external", "facts": {"summary": "Sends order confirmations so the shop doesn't run a mail server.", "how": "The worker posts each message to its HTTPS API with an API key.", "api": "`https://api.mail.example/v3/send`"}}]}], "edges": [{"id": "c_cdn", "from": "customer", "to": "cdn", "proto": "HTTPS", "port": 443, "label": "browse", "why": "Always on: every page, image and API call from a shopper enters here.", "certs": "pub-shop"}, {"id": "cdn_ing", "from": "cdn", "to": "ingress", "proto": "HTTPS", "port": 443, "label": "cache miss", "why": "On a cache miss or any API call, the CDN forwards the request to the cluster.", "certs": "pub-origin"}, {"id": "ing_web", "from": "ingress", "to": "web", "proto": "HTTP", "port": 3000, "why": "Used for every page request: the ingress routes `/` to the web app.", "certs": {"none": "Plain HTTP inside the cluster; TLS ended at the ingress."}}, {"id": "ing_api", "from": "ingress", "to": "api", "proto": "HTTP", "port": 8080, "why": "Used for `/api` calls from the browser (cart updates, checkout).", "certs": {"none": "Plain HTTP inside the cluster; TLS ended at the ingress."}}, {"id": "web_api", "from": "web", "to": "api", "proto": "HTTP", "port": 8080, "label": "products", "why": "Used while rendering a page: the web app fetches products and the cart.", "certs": {"none": "In-cluster traffic, no service mesh."}}, {"id": "api_pg", "from": "api", "to": "pg", "proto": "PostgreSQL", "port": 5432, "data": ["pii"], "why": "Used for every order and product read or write.", "certs": {"none": "Private network; TLS between the API and PostgreSQL is not enabled in this example."}}, {"id": "api_redis", "from": "api", "to": "redis", "proto": "Redis", "port": 6379, "label": "sessions", "why": "Used on every request to load the session and cart.", "certs": {"none": "In-cluster Redis, plaintext."}}, {"id": "api_stream", "from": "api", "to": "redis", "proto": "Redis", "port": 6379, "label": "order event", "oneway": true, "kind": "event", "why": "Used right after an order is paid: the API adds it to the `orders` stream.", "certs": {"none": "In-cluster Redis, plaintext."}}, {"id": "worker_redis", "from": "worker", "to": "redis", "proto": "Redis", "port": 6379, "label": "XREAD", "stream": true, "why": "Always on: the worker blocks on the `orders` stream for new orders.", "certs": {"none": "In-cluster Redis, plaintext."}}, {"id": "api_pay", "from": "api", "to": "payments", "proto": "HTTPS", "port": 443, "label": "charge", "view": "security", "main": true, "via": "The cluster's NAT egress", "why": "Used at checkout: the API asks the provider to charge the card.", "certs": "pub-payments", "detail": "Authenticated with a secret API key in the `Authorization` header."}, {"id": "pay_hook", "from": "payments", "to": "ingress", "proto": "Webhook", "port": 443, "label": "paid", "oneway": true, "view": "security", "main": true, "why": "Used when a payment settles: the provider tells the shop it is paid.", "certs": "pub-origin", "detail": "Each call is signed; the API checks the signature before trusting it."}, {"id": "ing_hook", "from": "ingress", "to": "api", "proto": "HTTP", "port": 8080, "label": "webhook", "oneway": true, "why": "Used when the payment webhook arrives: the ingress passes it to the API.", "certs": {"none": "Plain HTTP inside the cluster; TLS ended at the ingress."}}, {"id": "worker_mail", "from": "worker", "to": "mail", "proto": "HTTPS", "port": 443, "label": "send", "oneway": true, "data": ["pii"], "via": "The cluster's NAT egress", "why": "Used once per new order: the worker sends the confirmation email.", "certs": "pub-mail"}, {"id": "api_otel", "from": "api", "to": "telemetry", "proto": "OTLP gRPC", "port": 4317, "view": "observability", "why": "Planned: always on, the API exports traces and metrics.", "certs": {"planned": "Planned: not designed yet."}}, {"id": "web_otel", "from": "web", "to": "telemetry", "proto": "OTLP gRPC", "port": 4317, "view": "observability", "why": "Planned: always on, the web app exports traces.", "certs": {"planned": "Planned: not designed yet."}}, {"id": "worker_otel", "from": "worker", "to": "telemetry", "proto": "OTLP gRPC", "port": 4317, "view": "observability", "why": "Planned: always on, the worker exports logs.", "certs": {"planned": "Planned: not designed yet."}}], "scenarios": [{"id": "browse", "title": "Browse a product", "summary": "How a product page reaches the shopper.", "steps": [{"title": "Open the shop", "action": "Customer → CDN: GET /products/mug (443)", "text": "The browser opens the product page over HTTPS; the CDN has no cached copy.", "edges": ["c_cdn"]}, {"title": "Forward to the cluster", "action": "CDN → Ingress → Web app: the page request", "text": "The CDN forwards the miss over HTTPS; the ingress routes `/` to the web app on 3000.", "path": ["cdn_ing", "ing_web"], "detail": "- The CDN has no fresh copy of `/products/mug`, so it opens its own HTTPS connection to the cluster on 443.\n- The ingress ends TLS there and matches the path: `/` goes to the web app, `/api` to the API.\n- Behind the ingress the hop is plain HTTP on port 3000, inside the cluster.\n"}, {"title": "Fetch the product", "action": "Web app ↔ API ↔ PostgreSQL: read the product", "text": "The web app asks the API, which reads the product from PostgreSQL on 5432.", "path": ["web_api", "api_pg", "~api_pg", "~web_api"], "detail": "The web app renders on the server, so it needs the product before it can send any HTML.\n\n- Web app → API: `GET` on port 8080, inside the cluster.\n- API → PostgreSQL: one read on 5432; the answer comes back the same way.\n- Each hop waits for its reply, so a slow database makes the whole page slow.\n"}, {"title": "Page returns", "action": "Web app → Ingress → CDN → Customer: the page", "text": "The rendered page travels back; the CDN caches it for the next shopper.", "path": ["~ing_web", "~cdn_ing", "~c_cdn"], "result": "success", "outcome": "Product page shown", "detail": "- The page goes back hop by hop: web app → ingress → CDN → browser.\n- The CDN keeps a copy, so the next shopper who asks for this page is served from the edge and the cluster never sees the request.\n"}]}, {"id": "checkout", "title": "Place an order", "summary": "Checkout, payment and the confirmation email.", "steps": [{"title": "Press Pay", "action": "Customer → CDN → Ingress → API: POST /api/checkout", "text": "The checkout call passes the CDN and the ingress to the API.", "path": ["c_cdn", "cdn_ing", "ing_api"], "detail": "- Checkout is never cached: the CDN passes `POST /api/checkout` straight to the cluster over HTTPS.\n- The ingress routes `/api` to the API on 8080.\n- Nothing is charged yet; the API first loads the cart (next step).\n", "packets": {"c_cdn": {"summary": "The browser posts the checkout form as JSON, with the session cookie.", "line": "POST /api/checkout HTTP/2", "headers": {"Host": "shop.example.com", "Content-Type": "application/json", "Cookie": "session=\u003csession id>"}, "body": {"cartId": "c_7f3a", "shipping": {"method": "standard", "postcode": "SW1A 1AA"}, "paymentMethod": "pm_card_visa"}, "illustrative": true}}}, {"title": "Load the cart", "action": "API ↔ Redis: read the session and cart", "text": "The API reads the cart from Redis on 6379.", "path": ["api_redis", "~api_redis"]}, {"title": "Charge the card", "action": "API ↔ Payments: create a charge (443)", "text": "The API asks the payment provider to charge the card over HTTPS.", "path": ["api_pay", "~api_pay"], "detail": "- The API calls the payment provider over HTTPS on 443, with a secret API key in the `Authorization` header.\n- The API waits for the provider's answer: the charge is accepted or declined.\n- Settlement comes later, as a webhook (step 6).\n", "packets": {"api_pay": {"summary": "The API asks for a charge of the cart's total, with an idempotency key so a retry never charges twice.", "line": "POST /v1/charges HTTP/1.1", "headers": {"Authorization": "Bearer \u003csecret key>", "Idempotency-Key": "order-1042", "Content-Type": "application/json"}, "body": {"amount": 2400, "currency": "gbp", "payment_method": "pm_card_visa", "metadata": {"order": "1042"}}, "illustrative": true}, "~api_pay": {"line": "HTTP/1.1 200 OK", "headers": {"Content-Type": "application/json"}, "body": {"id": "ch_3Nx…", "status": "succeeded", "amount": 2400, "currency": "gbp"}, "illustrative": true}}}, {"title": "Save the order", "action": "API ↔ PostgreSQL: insert the order", "text": "The order is written to PostgreSQL.", "path": ["api_pg", "~api_pg"], "packets": {"api_pg": {"summary": "One parameterised insert; the values travel separately from the SQL text.", "line": "Parse + Bind + Execute (extended query protocol)", "body": "INSERT INTO orders (id, cart_id, total_pence, status)\nVALUES ($1, $2, $3, 'charged')\nRETURNING id;\n-- $1 = 1042, $2 = 'c_7f3a', $3 = 2400\n", "lang": "sql", "illustrative": true}, "~api_pg": {"line": "CommandComplete: INSERT 0 1", "body": "id\n----\n1042", "lang": "text", "illustrative": true}}}, {"title": "Confirm to the shopper", "action": "API → Ingress → CDN → Customer: order confirmed", "text": "The confirmation page returns the way the request came.", "path": ["~ing_api", "~cdn_ing", "~c_cdn"]}, {"title": "Payment settles", "action": "Payments → Ingress → API: signed webhook", "text": "Later, the provider posts a signed webhook; the API marks the order paid.", "path": ["pay_hook", "ing_hook"], "detail": "- Later the provider posts a webhook to the shop's public address (443).\n- Each call is signed; the API checks the signature before it trusts the call and marks the order paid.\n- It is one-way: nothing travels back to the provider except the HTTP status.\n", "packets": {"pay_hook": {"summary": "The provider says the charge settled; the signature header proves the call came from it.", "line": "POST /api/webhooks/payments HTTP/1.1", "headers": {"Content-Type": "application/json", "Payment-Signature": "t=1764000000,v1=\u003chmac-sha256>"}, "body": {"type": "charge.succeeded", "data": {"id": "ch_3Nx…", "metadata": {"order": "1042"}}}, "illustrative": true}}}, {"title": "Queue the email", "action": "API → Redis: add the order to the stream", "text": "The API adds an event to the `orders` stream and moves on.", "edges": ["api_stream"], "packets": {"api_stream": {"line": "XADD orders * order 1042 email shopper@example.com", "lang": "text", "illustrative": true}}}, {"title": "Send the email", "action": "Worker → Email service: send the confirmation", "text": "The worker reads the event and posts the email over HTTPS.", "edges": ["worker_mail"], "result": "success", "outcome": "Order placed and confirmed"}]}]}</script>
 
 </figure>
 </main>
@@ -2223,6 +2377,17 @@ body.dgm-full-open {
   const FACTS = ['summary', 'how', 'where', 'when', 'url', 'api'];
   const CERT_KEYS = ['label', 'type', 'by', 'issuer', 'key', 'valid', 'stored', 'trust', 'note'];
   const STATUS = { built: 'Built', planned: 'Planned', deferred: 'Deferred', external: 'External' };
+  // Trust zones (`trust:` on a group): a tag on the group's header and a legend entry. An arrow between
+  // two zones names the gateway it passes through in `via:`.
+  const TRUST = { internet: ['Internet', '#ef4444'], partner: ['Partner network', '#f97316'], corporate: ['Corporate network', '#8b5cf6'], private: ['Private network', '#16a34a'] };
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  // `ha:` on a component: replicas and availability zones as a short badge, e.g. "×2 · 3 zones".
+  const haText = (ha) => {
+    if (!ha || typeof ha !== 'object') return '';
+    const r = ha.replicas != null ? `×${ha.replicas}` : '';
+    const z = ha.zones != null ? `${ha.zones} zone${ha.zones === 1 ? '' : 's'}` : '';
+    return [r, z].filter(Boolean).join(' · ');
+  };
   const hasInfo = (n) => !!(n.detail || n.config || n.facts);
 
   // Small, safe Markdown: paragraphs, lists, **bold**, *italic*, `code`, [links](url). HTML is escaped.
@@ -2790,6 +2955,12 @@ body.dgm-full-open {
         return { ...e, id: e.id || `e${i}`, kind: kindOf(e), viewList: vl, mainFlow: !vl.length || !!e.main };
       });
       this.edgeById = new Map(this.edges.map((e) => [e.id, e]));
+      // Data classes (`data_classes:` at the top, `data:` on components and arrows): PHI, PII, card data …
+      this.classes = new Map(Object.entries(d.data_classes || {}).map(([id, c]) => [id, { id, label: c.label || id, note: c.note || '', c: colorOf(c.color || 'rose') }]));
+      this.dataOf = (x) => [].concat(x?.data ?? []).map((id) => this.classes.get(id)).filter(Boolean);
+      // Glossary: every term is explained where it appears in a panel, a card or a step.
+      const terms = Object.keys(d.glossary || {}).sort((a, b) => b.length - a.length);
+      this.gloss = terms.length ? { map: d.glossary, re: new RegExp(`(?<![\\w-])(${terms.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\w-])`, 'g') } : null;
       // Planned and deferred components get the warn tone unless they set their own.
       for (const n of this.nodes.values()) if (!n.tone && (n.status === 'planned' || n.status === 'deferred')) n.tone = 'warn';
       // Colours: explicit, tone, icon role, else by top-level position.
@@ -2906,12 +3077,37 @@ body.dgm-full-open {
       });
       this.updateLevelLabel();
 
-      // Legend.
+      // Legend: every piece of notation the diagram uses, and nothing it doesn't.
       this.legend = r.querySelector('.dgm-legend');
       const used = new Set(this.edges.map((e) => e.kind).filter(Boolean));
-      for (const k of Object.keys(KINDS).filter((x) => used.has(x))) {
-        const s = html('span', '', this.legend, KINDS[k][1]);
-        s.style.setProperty('--dgm-e', KINDS[k][0]);
+      const item = (text, cls, colour, title) => {
+        const s = html('span', cls || '', this.legend, text);
+        if (colour) s.style.setProperty('--dgm-e', colour);
+        if (title) s.title = title;
+        return s;
+      };
+      for (const k of Object.keys(KINDS).filter((x) => used.has(x))) item(KINDS[k][1], '', KINDS[k][0]);
+      const all = [...this.nodes.values()];
+      if (all.some((n) => n.status === 'planned' || n.status === 'deferred')) item('Planned or deferred', 'dgm-lg-ring', TONE_C.warn);
+      if (this.edges.some((e) => e.dashed)) item('Dashed arrow: optional or not built yet', 'dgm-lg-dash');
+      if (all.some((n) => n.boundary === 'network')) item('Network boundary (VNet, VPC, subnet)', 'dgm-lg-box');
+      for (const [k, [label, c]] of Object.entries(TRUST)) if (all.some((n) => n.trust === k)) item(`Trust: ${label}`, 'dgm-lg-tag', c);
+      for (const c of this.classes.values()) item(c.label, 'dgm-lg-data', c.c, c.note);
+      if (all.some((n) => haText(n.ha))) item('Replicas · availability zones', 'dgm-lg-ha');
+      if (this.edges.some((e) => e.via)) item('Crosses a trust boundary: see "Via" on the arrow', 'dgm-lg-via');
+
+      // Footer: scope, as of, owner and sources (`meta:`).
+      const meta = this.data.meta;
+      const foot = r.querySelector('.dgm-meta');
+      if (meta && foot) {
+        const inl = (s) => markdown(String(s)).replace(/^<p>|<\/p>$/g, '');
+        const day = (s) => {
+          const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s));
+          return m ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : String(s);
+        };
+        const src = [].concat(meta.sources ?? []).map((x) => (x && typeof x === 'object' ? Object.entries(x).map(([l, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(l)}</a>`).join(', ') : inl(x)));
+        const parts = [meta.scope && `<span><b>Scope</b> ${inl(meta.scope)}</span>`, meta.as_of && `<span><b>As of</b> ${esc(day(meta.as_of))}</span>`, meta.owner && `<span><b>Owner</b> ${inl(meta.owner)}</span>`, src.length && `<span><b>Sources</b> ${src.join(' · ')}</span>`].filter(Boolean);
+        foot.innerHTML = parts.join('');
       }
 
       // Side panel and hover card.
@@ -2926,6 +3122,15 @@ body.dgm-full-open {
       this.bindFullscreen();
       this.buildViews();
       this.buildTour();
+      if (this.gloss) {
+        const g = this.menu('glossary', 'Glossary', 'Terms used in this diagram');
+        const dl = html('dl', 'dgm-glossary', g);
+        for (const k of Object.keys(this.gloss.map).sort((a, b) => a.localeCompare(b))) {
+          html('dt', '', dl, k);
+          html('dd', '', dl, String(this.gloss.map[k]));
+        }
+        this.root.querySelector('.dgm-menu-glossary')?.classList.add('is-closed');
+      }
       this.bindSideToggle();
     }
 
@@ -3120,9 +3325,15 @@ body.dgm-full-open {
     }
 
     // ---------------------------------------------------------------- layout
+    // `sub` is the panel's subtitle; the canvas shows only the icon and the name, unless the diagram sets
+    // `subs: canvas` (the old look).
+    subOnCanvas(n) {
+      return this.data.subs === 'canvas' && n.sub;
+    }
+
     leafSize(n) {
       const lines = wrap(n.label, 16);
-      const sub = n.sub ? wrap(n.sub, 20) : [];
+      const sub = this.subOnCanvas(n) ? wrap(n.sub, 20) : [];
       const w = Math.max(DISC + 34, ...lines.map((l) => l.length * 7.6 + 14), ...sub.map((l) => l.length * 6.9 + 14));
       const h = 6 + DISC + 10 + lines.length * 16 + sub.length * 14 + 6;
       return { w: Math.ceil(w), h: Math.ceil(h), lines, sub };
@@ -3341,7 +3552,7 @@ body.dgm-full-open {
         y0 -= TOP;
         y1 += BOTTOM;
         // Wide enough for the header (icon, label, sub, info and collapse buttons), as in the ELK layout.
-        const minW = Math.ceil(Math.max(String(n.label).length * 8, String(n.sub || '').length * 6.8) + 110);
+        const minW = Math.ceil(Math.max(String(n.label).length * 8, String(this.subOnCanvas(n) || '').length * 6.8) + 110);
         if (x1 - x0 < minW) {
           // A flow group grows right and down from its closed box; any other group around its center.
           if (this.isFlow(n.id)) x1 = x0 + minW;
@@ -3544,7 +3755,7 @@ body.dgm-full-open {
               'elk.direction': (n.direction || 'right').toUpperCase(),
               // Wide enough for the header (icon, label, sub, info and collapse buttons).
               'elk.nodeSize.constraints': 'MINIMUM_SIZE',
-              'elk.nodeSize.minimum': `(${Math.ceil(Math.max(String(n.label).length * 8, String(n.sub || '').length * 6.8) + 110)}, 80)`
+              'elk.nodeSize.minimum': `(${Math.ceil(Math.max(String(n.label).length * 8, String(this.subOnCanvas(n) || '').length * 6.8) + 110)}, 80)`
             },
             children: n.kids.filter((k) => this.shown(k)).map((k) => build(k, n.id)),
             edges: []
@@ -3914,6 +4125,23 @@ body.dgm-full-open {
         make('circle', { r: 8 }, b);
         make('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, b).textContent = 'i';
       }
+      // Badges on the disc: what it holds (data classes, from its children too when it is closed) at the
+      // lower right, replicas and zones at the upper left, so neighbours' badges never meet.
+      const held = new Map();
+      const collect = (x) => {
+        this.dataOf(x).forEach((c) => held.set(c.id, c));
+        x.kids.forEach(collect);
+      };
+      collect(n);
+      const tag = (text, x, y, cls, colour, anchor) => {
+        const w = text.length * 5.9 + 10;
+        const b = make('g', { class: `dgm-nbadge ${cls}`, transform: `translate(${anchor === 'end' ? x - w : x}, ${y})`, style: colour ? `--dgm-d: ${colour}` : '' }, g);
+        make('rect', { x: 0, y: 0, width: w, height: 14, rx: 7 }, b);
+        make('text', { x: w / 2, y: 7, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, b).textContent = text;
+      };
+      if (held.size) tag([...held.values()].map((c) => c.label).join(' '), cx + DISC / 2 + 4, cy + DISC / 2 - 9, 'dgm-nbadge-data', [...held.values()][0].c, 'start');
+      const hat = haText(n.ha);
+      if (hat) tag(hat, cx - DISC / 2 + 6, cy - DISC / 2 - 5, 'dgm-nbadge-ha', null, 'end');
       const act = () => (n.kids.length ? this.toggle(n.id) : this.openPanel(n));
       g.addEventListener('click', (ev) => {
         if (this.dragged) return;
@@ -3932,7 +4160,7 @@ body.dgm-full-open {
     }
 
     drawGroup(n) {
-      const g = make('g', { class: 'dgm-group', style: `--dgm-c: ${n.c}`, 'data-id': n.id }, this.groupLayer);
+      const g = make('g', { class: 'dgm-group' + (n.boundary === 'network' ? ' is-network' : ''), style: `--dgm-c: ${n.c}`, 'data-id': n.id }, this.groupLayer);
       make('rect', { class: 'dgm-frame', x: 0, y: 0, rx: 16 }, g);
       const head = make('g', { class: 'dgm-head', tabindex: 0, role: 'button', 'aria-label': `${n.label}: collapse` }, g);
       make('rect', { class: 'dgm-head-hit', x: 0, y: 0, width: 260, height: 40, rx: 14 }, head);
@@ -3940,7 +4168,7 @@ body.dgm-full-open {
       this.drawIcon(head, n.icon || 'cluster', 24, 22, isLogo(n.icon) ? 18 : 17);
       const t = make('text', { class: 'dgm-head-label', x: 46, y: 21 }, head);
       t.textContent = n.label;
-      if (n.sub) make('text', { class: 'dgm-head-sub', x: 46, y: 35 }, head).textContent = n.sub;
+      if (this.subOnCanvas(n)) make('text', { class: 'dgm-head-sub', x: 46, y: 35 }, head).textContent = n.sub;
       const tog = make('g', { class: 'dgm-toggle' }, g);
       make('circle', { r: 10 }, tog);
       make('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, tog).textContent = '−';
@@ -3967,11 +4195,30 @@ body.dgm-full-open {
         });
         g._info = info;
       }
+      // Tags on the frame's top edge: the trust zone, then the data classes the group itself holds.
+      const tags = [];
+      if (n.trust && TRUST[n.trust]) tags.push([TRUST[n.trust][0], TRUST[n.trust][1], 'dgm-gtag-trust']);
+      for (const c of this.dataOf(n)) tags.push([c.label, c.c, 'dgm-gtag-data']);
+      g._tags = tags.map(([text, colour, cls]) => {
+        const w = text.length * 6.1 + 14;
+        const t = make('g', { class: `dgm-gtag ${cls}`, style: `--dgm-d: ${colour}` }, g);
+        make('rect', { x: 0, y: -9, width: w, height: 18, rx: 9 }, t);
+        make('text', { x: w / 2, y: 0, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, t).textContent = text;
+        t._w = w;
+        return t;
+      });
       return g;
     }
 
     sizeGroup(el, n, p) {
       if (el._info) el._info.setAttribute('transform', `translate(${p.w - 46}, 22)`);
+      // Tags sit on the frame's top edge, right-aligned, clear of the title and the header buttons.
+      let x = p.w - 14;
+      for (const t of el._tags || []) {
+        x -= t._w;
+        t.setAttribute('transform', `translate(${Math.max(14, x)}, 0)`);
+        x -= 6;
+      }
     }
 
     drawEdge(v, pe) {
@@ -4010,6 +4257,21 @@ body.dgm-full-open {
         pill = make('g', { class: 'dgm-pill' + (inView ? ' is-view' : ''), transform: `translate(${at.x},${at.y})`, style: colour ? `--dgm-e: ${colour}` : '' }, this.pillLayer);
         make('rect', { x: -w / 2, y: -10, width: w, height: 20, rx: 10 }, pill);
         make('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, pill).textContent = text;
+      }
+      // Data classes the arrow carries: a coloured tag on the right of its pill.
+      const carried = [...new Map(v.list.flatMap((e) => this.dataOf(e)).map((c) => [c.id, c])).values()];
+      if (carried.length) {
+        if (!pill) {
+          const at = pe.label ? nearestOnPath(m, pe.label.x, pe.label.y) : pointAt(m, m.total / 2);
+          pillAt = at;
+          pill = make('g', { class: 'dgm-pill dgm-pill-bare', transform: `translate(${at.x},${at.y})` }, this.pillLayer);
+        }
+        const w0 = text ? text.length * 6.8 + 14 : 0;
+        const dt = carried.map((c) => c.label).join(' ');
+        const w = dt.length * 6.2 + 10;
+        const b = make('g', { class: 'dgm-pill-data', style: `--dgm-d: ${carried[0].c}`, transform: `translate(${text ? w0 / 2 + 3 : -w / 2}, 0)` }, pill);
+        make('rect', { x: 0, y: -8, width: w, height: 16, rx: 8 }, b);
+        make('text', { x: w / 2, y: 0, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, b).textContent = dt;
       }
       let lab = null;
       if (e0.label && v.list.length === 1) {
@@ -4062,7 +4324,7 @@ body.dgm-full-open {
         const kind = e.kind ? KINDS[e.kind][1] : '';
         const proto = [e.proto, e.port != null ? `port ${e.port}` : null].filter(Boolean).join(', ');
         const ends = v.list.length > 1 ? `<span class="dgm-card-ends">${esc(this.nodes.get(e.from).label)} → ${esc(this.nodes.get(e.to).label)}</span>` : '';
-        parts.push(`<div class="dgm-card-row" style="--dgm-e:${e.kind ? KINDS[e.kind][0] : 'var(--dgm-muted)'}">${ends}<span class="dgm-card-proto">${esc(proto || e.label || 'link')}</span>${kind ? `<span class="dgm-card-kind">${esc(kind)}</span>` : ''}${e.label && proto ? `<span class="dgm-card-label">${esc(e.label)}</span>` : ''}${e.why ? `<div class="dgm-card-why">${markdown(e.why)}</div>` : ''}${e.detail ? `<div class="dgm-card-note">${markdown(e.detail)}</div>` : ''}${panel ? '' : this.certsHTML(e, false)}</div>`);
+        parts.push(`<div class="dgm-card-row" style="--dgm-e:${e.kind ? KINDS[e.kind][0] : 'var(--dgm-muted)'}">${ends}<span class="dgm-card-proto">${esc(proto || e.label || 'link')}</span>${kind ? `<span class="dgm-card-kind">${esc(kind)}</span>` : ''}${e.label && proto ? `<span class="dgm-card-label">${esc(e.label)}</span>` : ''}${e.why ? `<div class="dgm-card-why">${markdown(e.why)}</div>` : ''}${e.detail ? `<div class="dgm-card-note">${markdown(e.detail)}</div>` : ''}${this.dataOf(e).length ? `<div class="dgm-card-data"><b>Carries</b> ${this.dataOf(e).map((c) => `<i style="--dgm-d:${c.c}" title="${esc(c.note)}">${esc(c.label)}</i>`).join(' ')}</div>` : ''}${e.via ? `<div class="dgm-card-via"><b>Via</b> ${markdown(String(e.via)).replace(/^<p>|<\/p>$/g, '')}</div>` : ''}${panel ? '' : this.certsHTML(e, false)}</div>`);
       }
       const cards = v.list.length === 1 ? cardsFor(v.list[0]) : [];
       if (cards.length && panel) parts.push(this.exchangeHTML(cards, a.label, b.label));
@@ -4207,6 +4469,7 @@ body.dgm-full-open {
       clearTimeout(this.cardTimer);
       if (this.cardKey !== v.key) {
         this.card.innerHTML = this.cardHTML(v);
+        this.glossify(this.card);
         this.cardKey = v.key;
       }
       this.card.hidden = false;
@@ -4232,6 +4495,48 @@ body.dgm-full-open {
       for (const { g } of this.edgeEls?.values() || []) g.classList.remove('is-hot');
     }
 
+    // Wraps every glossary term in the element's text in <abbr title="meaning">, outside code and links.
+    glossify(el) {
+      if (!this.gloss || !el) return el;
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+        acceptNode: (x) => (x.parentElement.closest('code, pre, abbr, a, button, script') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
+      });
+      const hits = [];
+      const probe = new RegExp(this.gloss.re.source);
+      for (let x = walker.nextNode(); x; x = walker.nextNode()) if (probe.test(x.nodeValue)) hits.push(x);
+      for (const x of hits) {
+        this.gloss.re.lastIndex = 0;
+        const frag = document.createDocumentFragment();
+        let at = 0;
+        for (const m of x.nodeValue.matchAll(this.gloss.re)) {
+          frag.append(x.nodeValue.slice(at, m.index));
+          const a = document.createElement('abbr');
+          a.className = 'dgm-abbr';
+          a.title = String(this.gloss.map[m[1]]);
+          a.textContent = m[1];
+          frag.append(a);
+          at = m.index + m[1].length;
+        }
+        frag.append(x.nodeValue.slice(at));
+        x.replaceWith(frag);
+      }
+      this.gloss.re.lastIndex = 0;
+      return el;
+    }
+
+    // Chips for what a component holds and how it is made highly available (`data:`, `ha:`).
+    holdsHTML(n) {
+      const chips = [];
+      const data = this.dataOf(n);
+      if (data.length) chips.push(`<span class="dgm-chip dgm-chip-data" title="${esc(data.map((c) => c.note).filter(Boolean).join(' '))}"><b>Holds</b> ${data.map((c) => `<i style="--dgm-d:${c.c}">${esc(c.label)}</i>`).join(' ')}</span>`);
+      const ha = n.ha && typeof n.ha === 'object' ? n.ha : null;
+      if (ha?.replicas != null) chips.push(`<span class="dgm-chip"><b>Replicas</b> ${esc(ha.replicas)}</span>`);
+      if (ha?.zones != null) chips.push(`<span class="dgm-chip"><b>Zones</b> ${esc(ha.zones)}</span>`);
+      if (ha?.dr) chips.push(`<span class="dgm-chip"><b>DR</b> ${esc(ha.dr)}</span>`);
+      if (n.trust && TRUST[n.trust]) chips.push(`<span class="dgm-chip"><b>Trust</b> ${esc(TRUST[n.trust][0])}</span>`);
+      return chips.length ? `<div class="dgm-chips dgm-holds">${chips.join('')}</div>` : '';
+    }
+
     openPanel(n) {
       this.endInspect();
       const body = this.panel.querySelector('.dgm-panel-body');
@@ -4239,8 +4544,8 @@ body.dgm-full-open {
       const links = this.edges.filter((e) => e.from === n.id || e.to === n.id);
       const badge = STATUS[n.status] ? `<span class="dgm-status dgm-status-${n.status}">${STATUS[n.status]}${n.phase != null ? ` · phase ${esc(n.phase)}` : ''}</span>` : '';
       let h = `<div class="dgm-crumbs">${crumbs.join(' › ')}</div><div class="dgm-panel-head"><h4 style="--dgm-c:${n.c}">${esc(n.label)}</h4>${badge}</div>`;
-      // With facts, the badge and chips carry what the canvas sub-label says, so it is not repeated.
-      if (n.sub && !n.facts) h += `<div class="dgm-panel-sub">${esc(n.sub)}</div>`;
+      if (n.sub) h += `<div class="dgm-panel-sub">${esc(n.sub)}</div>`;
+      h += this.holdsHTML(n);
       if (n.facts) h += this.factsHTML(n.facts);
       if (n.detail) h += `<div class="dgm-md${n.facts ? ' dgm-notes' : ''}">${markdown(n.detail)}</div>`;
       if (n.config) {
@@ -4257,6 +4562,7 @@ body.dgm-full-open {
         h += '</ul></div>';
       }
       body.innerHTML = h;
+      this.glossify(body);
       body.querySelectorAll('.dgm-copy-api').forEach((b) => b.addEventListener('click', () => navigator.clipboard?.writeText(b.dataset.copy).then(() => (b.textContent = 'Copied'))));
       body.querySelector('.dgm-copy')?.addEventListener('click', (ev) => {
         const code = body.querySelector('.dgm-config code').textContent;
@@ -4298,6 +4604,7 @@ body.dgm-full-open {
       this.endInspect();
       const body = this.panel.querySelector('.dgm-panel-body');
       body.innerHTML = this.cardHTML(v, true);
+      this.glossify(body);
       this.playExchange(body);
       this.panel.hidden = false;
       this.root.classList.add('has-panel');
