@@ -168,7 +168,10 @@ def validate(data, path, level=None):
         for k in ("scope", "as_of"):
             if not meta.get(k):
                 W(f"`meta` has no `{k}`")
-        if meta.get("as_of"):
+        if str(meta.get("as_of") or "").startswith("<"):
+            # The templates' placeholder: a diagram made from one fills it in.
+            W("`meta.as_of` is still the template's placeholder: set the day the facts were checked")
+        elif meta.get("as_of"):
             import datetime as _dt
             try:
                 day = _dt.date.fromisoformat(str(meta["as_of"]))
