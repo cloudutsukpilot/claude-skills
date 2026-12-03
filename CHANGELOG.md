@@ -2,6 +2,17 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.15.1 — 2026-12-03
+
+People always start on the left.
+
+- 1.15.0 only asked authors to write people first, but the layout places components by their arrows, so people
+  could still land on the right. The engine now puts every top-level person (icon `user` or `users`, a component or
+  a group) in the first column of both layouts; `people: auto` at the top level lets the arrows decide instead.
+- `preview.cjs` checks it at every level: a person drawn right of another top-level component fails the preview.
+- `structure.md` says how to keep the shape when the people move: drop a top-level `wrap: true` that would stack
+  them under the rest, and balance with `direction: down` inside the big groups.
+
 ## interactive-diagrams 1.15.0 — 2026-12-03
 
 Cleaner pictures, and the boundaries, data and metadata that AWS, Azure, Google Cloud and C4 guidance expect.

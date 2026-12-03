@@ -153,6 +153,26 @@ const BLOCK = /googlesyndication|googletagmanager|google-analytics|doubleclick|g
         if (lvl >= Math.max(1, info.start)) check(fits, msg);
         else note(msg);
       }
+      // People start on the left: every top-level person (icon user or users) is drawn at or left of the
+      // left edge of every other top-level component (unless `people: auto`).
+      if (v.interact) {
+        const pl = await page.evaluate((s) => {
+          const f = document.querySelector(s);
+          const d = JSON.parse(f.querySelector('.dgm-data').textContent);
+          if (d.people === 'auto') return null;
+          const left = (n) => {
+            const el = f.querySelector(`.dgm-group[data-id="${n.id}"] .dgm-frame, .dgm-node[data-id="${n.id}"] .dgm-disc`);
+            return el ? el.getBoundingClientRect().left : null;
+          };
+          const top = (d.nodes || []).map((n) => ({ id: n.id, person: ['user', 'users'].includes(n.icon), x: left(n) })).filter((n) => n.x != null);
+          const people = top.filter((n) => n.person);
+          const others = top.filter((n) => !n.person);
+          if (!people.length || !others.length) return null;
+          const edge = Math.min(...others.map((n) => n.x));
+          return { bad: people.filter((n) => n.x > edge + 4).map((n) => n.id), ids: people.map((n) => n.id) };
+        }, sel);
+        if (pl) check(!pl.bad.length, `level ${lvl}: people start on the left (${pl.ids.join(', ')})${pl.bad.length ? `; ${pl.bad.join(', ')} drawn right of another top-level component` : ''}`);
+      }
       await fig.screenshot({ path: path.join(args.out, `${v.name}-level${lvl}.png`) });
     }
 

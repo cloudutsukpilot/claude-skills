@@ -140,6 +140,8 @@ def validate(data, path, level=None):
         W("`lock` only affects use cases; this diagram has none")
     if data.get("details") and not (data.get("scenarios") or data.get("tour")):
         W("`details` only affects use cases; this diagram has none")
+    if "people" in data and data["people"] not in ("left", "auto"):
+        E("`people` must be `left` (the default: people start in the first column) or `auto`")
     if "subs" in data and data["subs"] not in ("panel", "canvas"):
         E("`subs` must be `panel` (the default: subtitles only in the side panel) or `canvas`")
     if "layout" in data and data["layout"] not in ("stable", "auto"):

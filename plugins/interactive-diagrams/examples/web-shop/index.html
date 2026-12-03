@@ -3436,6 +3436,12 @@ body.dgm-full-open {
       if (animate && MOVE_MS) await sleep(MOVE_MS + 30);
     }
 
+    // People (a top-level `user` or `users` component or group) start the flow on the left: ELK puts them in
+    // its first layer whatever their arrows say. `people: auto` lets the arrows decide.
+    isPerson(n) {
+      return !n.parent && this.data.people !== 'auto' && ['user', 'users'].includes(n.icon);
+    }
+
     // Base layout of every container (the top level and each group), computed once: ELK places the
     // container's children as closed components, with every arrow (all views, all modes) lifted to the
     // children that hold its ends. Centers are kept; a group's are relative to its own center.
@@ -3472,7 +3478,7 @@ body.dgm-full-open {
               },
               children: C.kids.map((k) => {
                 const s = this.leafSize(k);
-                return { id: k.id, width: s.w, height: s.h };
+                return { id: k.id, width: s.w, height: s.h, ...(this.isPerson(k) ? { layoutOptions: { 'elk.layered.layering.layerConstraint': 'FIRST_SEPARATE' } } : {}) };
               }),
               // Each arrow keeps room for its protocol pill, as in the full layout.
               edges: [...lifted.values()].map((l, i) => {
@@ -3765,6 +3771,7 @@ body.dgm-full-open {
           sizes.set(n.id, s);
           node = { id: n.id, width: s.w, height: s.h };
         }
+        if (this.isPerson(n)) node.layoutOptions = { ...(node.layoutOptions || {}), 'elk.layered.layering.layerConstraint': 'FIRST_SEPARATE' };
         elkNode.set(n.id, node);
         return node;
       };
