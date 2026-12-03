@@ -20,7 +20,7 @@ myself"; ESCALATE means "you need to decide or check something first", and you s
    reviewer saw it). Check that commit changes only `docs/memory/`, holds no secret or private detail, and
    records lessons rather than restating the feature; a bad entry is a reason to ESCALATE, not to block.
 3. `<Repo>/.factory/config.json` if it exists, for `escalate_paths`.
-4. The change: `cd <worktree> && git log --oneline <Base>..HEAD && git diff <Base>...HEAD`.
+4. The change: `git -C <worktree> log --oneline <Base>..HEAD && git -C <worktree> diff <Base>...HEAD`.
 
 ## Decide
 
