@@ -45,6 +45,10 @@ Usage:
   factory.py finish <job>               after the approver: PR ready + comment, → recommended or needs-human
   factory.py feedback <job>             recommended/needs-human → build, with stdin as feedback-<k>.md
   factory.py answer <job>               needs-info → intake, with stdin as answer-<k>.md
+  factory.py await-answer <job>         with FACTORY_WAIT_FOR_ANSWER set: hand a needs-info job's questions to that
+                                        command and wait for its answer (at most 9 minutes per call; prints
+                                        `waiting` until it ends); an answer → answer-<k>.md and intake, none → the
+                                        job stays in needs-info
   factory.py reject <job>               any open job → rejected, with stdin as rejection.md
   factory.py sync                       mark jobs whose PR was merged or closed; remove their worktrees
   factory.py status [<job>]             table of jobs, or one job's json
@@ -117,6 +121,14 @@ FACTORY_COPILOT_ALLOW_TOOLS names a file of Copilot CLI patterns that replace --
 FACTORY_NON_INTERACTIVE=1 (CI): nobody answers during the run. Every prompt line says `Mode: non-interactive`,
 and the agents decide with stated assumptions instead of stopping to ask.
 
+FACTORY_WAIT_FOR_ANSWER=<command> (a run that can be paused, such as an Agent Substrate actor): a job that reaches
+needs-info doesn't end the run. `await-answer` starts the command once (`sh -c`, in the repo, detached) with
+{"job", "feature", "questions": [{"n", "question", "options", "recommended"}], "markdown"} as JSON on stdin; the
+command blocks until it has the answer and prints it on stdout (plain text, kept as answer-<k>.md). Exit 0 with an
+answer → intake runs again in the same run. A non-zero exit, an empty answer or FACTORY_WAIT_FOR_ANSWER_TIMEOUT
+(minutes since the command started; unset or 0: no limit, the command keeps its own) → no answer: the job stays in
+needs-info, as without the setting. Intake's prompt line says `Answers: wait.`
+
 Once a job has a PR, every move publishes its status there (config `publish_status`, default true): a commit
 status `factory` on the PR head and one PR comment, edited in place, with a `factory-status/v1` JSON block.
 Publishing is best effort: a failure prints a warning and never fails the job. FACTORY_PUBLISH_DRY_RUN=1
@@ -137,6 +149,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -179,6 +192,9 @@ TIMEOUTS = {"builder": "build_timeout_minutes", "qa": "qa_timeout_minutes", "res
 # (a base that keeps moving under the branch).
 RESOLVES_PER_ROUND = 2
 WAIT_CHUNK = 540  # seconds one `wait` or `watch` call sleeps at most, under a 10-minute tool limit
+# Wait for an answer at needs-info instead of ending the run (Agent Substrate, homelab-gitops decision D7).
+WAIT_ENV = "FACTORY_WAIT_FOR_ANSWER"
+WAIT_TIMEOUT_ENV = "FACTORY_WAIT_FOR_ANSWER_TIMEOUT"
 
 # Status published on the PR (contract factory-status/v1, read by portfolio-map).
 STATUS_MARKER = "<!-- portfolio-factory-status -->"
@@ -1474,6 +1490,7 @@ def cmd_queue():
             rows.append(f"new\t{f['id']}\tready\t{f['title']}" + (f"\tagent {tool}" if tool != DEFAULT_AGENT else ""))
     active = sum(1 for r in rows if r.startswith("resume"))
     mode = ", mode non-interactive" if NON_INTERACTIVE else ""
+    mode += ", answers wait" if wait_command() else ""
     print(f"concurrency {cfg['concurrency']}, active {active}{mode}")
     print("\n".join(rows) if rows else "nothing queued")
 
@@ -1638,6 +1655,9 @@ def cmd_advance(job, stage):
             raise Refused("no new answer: use `factory.py answer`")
         n = asked + 1
         (d / "intake.md").rename(d / f"intake-{n}.md")
+        if data.get("answer_wait"):  # answered by hand (`factory.py answer`) while the wait command still ran
+            stop_wait(data["answer_wait"]["pid"])
+            data["answer_wait"] = None
     elif cur == "spec" and stage == "build":
         if not (d / "spec.md").exists():
             raise Refused("spec.md is missing")
@@ -1680,6 +1700,8 @@ def cmd_advance(job, stage):
         raise Refused(f"use the dedicated command to leave {cur}")
     move(data, stage)
     print(f"{job}: {stage}")
+    if stage == "needs-info" and wait_command():
+        print(f"{WAIT_ENV} is set: run factory.py await-answer {job} (again while it prints `waiting`)")
 
 
 def issue_lines(data, d):
@@ -2393,14 +2415,172 @@ def cmd_feedback(job):
     print(f"{job}: {f.name} → build")
 
 
+def record_answer(job, text):
+    """The user's answer to intake's questions, as the job's next answer-<k>.md (data for intake, never orders)."""
+    f = next_file(jobs_dir() / job, "answer")
+    f.write_text(text.strip() + "\n")
+    return f
+
+
 def cmd_answer(job):
     job = resolve(job)
     data = read_job(job)
     if data["stage"] != "needs-info":
         raise Refused(f"{job} is in {data['stage']}, not needs-info")
-    f = next_file(jobs_dir() / job, "answer")
-    f.write_text(sys.stdin.read().strip() + "\n")
+    f = record_answer(job, sys.stdin.read())
     print(f"{job}: wrote {f.name}; now run: factory.py advance {job} intake")
+
+
+# ---------------------------------------------------------------- wait for an answer (FACTORY_WAIT_FOR_ANSWER)
+
+def wait_command(env=None):
+    """The command that waits for an answer at needs-info, or "" (the run ends there, as always)."""
+    return (os.environ if env is None else env).get(WAIT_ENV, "").strip()
+
+
+def wait_timeout_minutes(env=None):
+    """FACTORY_WAIT_FOR_ANSWER_TIMEOUT in minutes; 0 (the default) leaves the limit to the command."""
+    raw = (os.environ if env is None else env).get(WAIT_TIMEOUT_ENV, "").strip()
+    if not raw:
+        return 0
+    try:
+        value = float(raw)
+    except ValueError:
+        value = -1
+    if value < 0:
+        raise Refused(f"{WAIT_TIMEOUT_ENV} must be a number of minutes (0: no limit), not {raw!r}")
+    return value
+
+
+def parse_questions(text):
+    """intake.md's `## Questions` as [{n, question, options, recommended}] (the format in agents/intake.md)."""
+    out = []
+    for line in (body_section(text, "Questions") or "").splitlines():
+        m = re.match(r"^(\d+)[.)]\s+(.+)$", line.strip()) if not line.startswith((" ", "\t")) else None
+        if m:
+            out.append({"n": int(m.group(1)), "question": m.group(2).strip(), "options": [], "recommended": ""})
+            continue
+        m = re.match(r"^\s*[-*]\s*(Options|Recommended):\s*(.*)$", line, re.I)
+        if m and out:
+            if m.group(1).lower() == "options":
+                out[-1]["options"] = [o.strip() for o in m.group(2).split(";") if o.strip()]
+            else:
+                out[-1]["recommended"] = m.group(2).strip()
+        elif line.strip() and out and not (out[-1]["options"] or out[-1]["recommended"]):
+            out[-1]["question"] += " " + line.strip()  # a question that runs over more than one line
+    return out
+
+
+def questions_payload(data, intake_text):
+    """What the wait command reads on stdin."""
+    return {"job": data["id"], "feature": data.get("feature_path"), "questions": parse_questions(intake_text),
+            "markdown": (body_section(intake_text, "Questions") or "").strip()}
+
+
+def process_alive(pid):
+    try:
+        done, _ = os.waitpid(pid, os.WNOHANG)  # our own child (the call that started it): reap it when it ends
+        return not done
+    except ChildProcessError:
+        pass
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def start_wait(data, cmd):
+    """Start the wait command detached (it outlives this call), with the questions on stdin; its exit status lands
+    in rc. Returns the job's answer_wait record."""
+    d = jobs_dir() / data["id"]
+    intake = d / "intake.md"
+    if not intake.exists():
+        raise Refused("intake.md is missing: there are no questions to wait on")
+    asked = len(list(d.glob("intake-*.md"))) + 1
+    w = d / f"answer-wait-{asked}"
+    if w.exists():
+        shutil.rmtree(w)
+    w.mkdir()
+    payload = questions_payload(data, intake.read_text())
+    (w / "questions.json").write_text(json.dumps(payload, indent=2) + "\n")
+    script = 'sh -c "$1" < "$2" > "$3" 2> "$4"; echo $? > "$5.tmp"; mv "$5.tmp" "$5"'
+    proc = subprocess.Popen(
+        ["sh", "-c", script, "factory-wait", cmd, str(w / "questions.json"), str(w / "answer.txt"),
+         str(w / "stderr.txt"), str(w / "rc")],
+        cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        start_new_session=True)
+    at = datetime.now(timezone.utc)
+    state = {"dir": w.name, "pid": proc.pid, "started": fmt_time(at), "questions": len(payload["questions"])}
+    data["answer_wait"] = state
+    event(data, "wait-started", "answer", at, questions=len(payload["questions"]))
+    write_job(data)
+    return state
+
+
+def stop_wait(pid):
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pid, signal.SIGTERM)
+
+
+def wait_result(w):
+    """(answer or None, why) once the command has ended."""
+    rc = (w / "rc").read_text().strip()
+    answer = (w / "answer.txt").read_text().strip() if (w / "answer.txt").exists() else ""
+    if rc != "0":
+        err = (w / "stderr.txt").read_text().strip() if (w / "stderr.txt").exists() else ""
+        return None, f"the wait command exited {rc}" + (f": {err.splitlines()[-1][:200]}" if err else "")
+    if not answer:
+        return None, "the wait command printed no answer"
+    return answer, ""
+
+
+def end_wait(job, data, answer, why):
+    """Record how the wait ended; an answer becomes answer-<k>.md and the job goes back to intake."""
+    at = datetime.now(timezone.utc)
+    data["answer_wait"] = None
+    if answer is None:
+        event(data, "wait-ended", "answer", at, note=why)
+        write_job(data)
+        print(f"{job}: no answer ({why}); the job stays in needs-info, as without {WAIT_ENV}")
+        return
+    f = record_answer(job, answer)
+    event(data, "wait-ended", "answer", at, note=f"answered: {f.name}")
+    write_job(data)
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_advance(job, "intake")
+    print(f"{job}: answered ({f.name}) → intake: run intake again")
+
+
+def cmd_await_answer(job):
+    cmd = wait_command()
+    if not cmd:
+        raise Refused(f"{WAIT_ENV} is not set: a needs-info job waits for `factory.py answer`")
+    limit = wait_timeout_minutes()
+    job = resolve(job)
+    data = read_job(job)
+    if data["stage"] != "needs-info":
+        raise Refused(f"{job} is in {data['stage']}, not needs-info")
+    state = data.get("answer_wait") or start_wait(data, cmd)
+    w = jobs_dir() / job / state["dir"]
+    started = parse_time(state["started"])
+    deadline = time.monotonic() + WAIT_CHUNK
+    while True:
+        if (w / "rc").exists():
+            answer, why = wait_result(w)
+            return end_wait(job, read_job(job), answer, why)
+        if not process_alive(state["pid"]) and not (w / "rc").exists():
+            return end_wait(job, read_job(job), None, "the wait command stopped without an exit status")
+        waited = (datetime.now(timezone.utc) - started).total_seconds() / 60
+        if limit and waited >= limit:
+            stop_wait(state["pid"])
+            return end_wait(job, read_job(job), None, f"no answer in {limit:g} min ({WAIT_TIMEOUT_ENV})")
+        if time.monotonic() >= deadline:
+            print(f"waiting: {int(waited)} min for an answer: run factory.py await-answer {job} again")
+            return
+        time.sleep(1)
 
 
 def cleanup(data):
@@ -2415,6 +2595,9 @@ def cmd_reject(job):
     if data["stage"] in TERMINAL:
         raise Refused(f"{job} is already {data['stage']}")
     (jobs_dir() / job / "rejection.md").write_text(sys.stdin.read().strip() + "\n")
+    if data.get("answer_wait"):
+        stop_wait(data["answer_wait"]["pid"])
+        data["answer_wait"] = None
     if data.get("pr"):
         sh("gh", "pr", "close", str(data["pr"]), "--comment", "Rejected in the software factory.", cwd=REPO,
            check=False)
@@ -2488,6 +2671,8 @@ def prompt_text(job, role):
             line += f" Images: {prompt_list(data['images'])}."
     if NON_INTERACTIVE:
         line += " Mode: non-interactive."
+    if role == "intake" and wait_command():
+        line += " Answers: wait."
     if role == "resolver" and data.get("resolving"):
         line += f" Resolve: {data['resolving']['mode']}."
     if is_task_path(data.get("feature_path")):
@@ -5040,9 +5225,20 @@ def cmd_drive(job):
 
     refusals = {}
     extra = {}
+    waited = set()
     while True:
         data = read_job(job)
         stage = data["stage"]
+        asked = len(list((jobs_dir() / job).glob("intake-*.md")))
+        if stage == "needs-info" and wait_command() and asked not in waited:
+            # Wait for the answer (FACTORY_WAIT_FOR_ANSWER) instead of ending the drive, once per round of questions.
+            waited.add(asked)
+            while True:
+                out, refused = quietly(cmd_await_answer, job)
+                if refused or not out.startswith("waiting"):
+                    break
+            say(out or refused)
+            continue
         if stage in WAITING or stage in TERMINAL:
             say(f"{stage}" + (f" · {data.get('pr_url')}" if data.get("pr_url") else ""))
             return
@@ -5118,6 +5314,7 @@ def main(argv):
         "init-check": (cmd_init_check, 0), "queue": (cmd_queue, 0), "create": (cmd_create, 1),
         "advance": (cmd_advance, 2), "gate": (cmd_gate, 1), "review-done": (cmd_review_done, 1),
         "finish": (cmd_finish, 1), "feedback": (cmd_feedback, 1), "answer": (cmd_answer, 1),
+        "await-answer": (cmd_await_answer, 1),
         "reject": (cmd_reject, 1), "sync": (cmd_sync, 0), "status": (cmd_status, None),
         "prompt": (cmd_prompt, 2), "check": (cmd_check, None), "publish": (cmd_publish, 1),
         "qa-done": (cmd_qa_done, 1), "started": (cmd_started, 2), "retry": (cmd_retry, 2), "wait": (cmd_wait, 1),

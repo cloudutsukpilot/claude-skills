@@ -414,6 +414,35 @@ With `FACTORY_NON_INTERACTIVE=1`, `/factory run` never asks or waits: each agent
 intake's questions come while you can still answer them in the feature file. The homelab's
 `portfolio-tasks.yaml` workflow (homelab-gitops) runs both: the check on the pull request, the run on merge.
 
+### Waiting for an answer (Agent Substrate)
+
+A run that can be paused while it waits, such as an Agent Substrate actor that portfolio-map suspends and resumes,
+doesn't have to end at `needs-info`. Set `FACTORY_WAIT_FOR_ANSWER` to a command (run with `sh -c` in the repo's
+checkout); without it nothing changes.
+
+| Setting | Meaning |
+|---|---|
+| `FACTORY_WAIT_FOR_ANSWER=<command>` | The command that waits for the owner's answer to intake's questions |
+| `FACTORY_WAIT_FOR_ANSWER_TIMEOUT=<minutes>` | Stop the command after this long, counted from its start (unset or `0`: no limit; the command keeps its own) |
+
+When a job reaches `needs-info`, `/factory run` runs `factory.py await-answer <job>`. It starts the command once,
+detached (it outlives the 9-minute calls that wait on it), with this JSON on stdin:
+
+```json
+{"job": "004-dark-mode", "feature": "epic/20-ui/004-dark-mode.md",
+ "questions": [{"n": 1, "question": "Where does the toggle go?", "options": ["the header", "/settings"],
+                "recommended": "/settings. The header has no room on phones."}],
+ "markdown": "1. Where does the toggle go?\n   - Options: …\n   - Recommended: …"}
+```
+
+The command blocks until it has the answer (portfolio-map's actor helper posts the questions and polls
+`GET /api/substrate/jobs/{actor}/answer`; the actor is suspended and resumed in between), prints it on **stdout** as
+plain text and exits 0. The answer is kept as `answer-<k>.md`, the same file `/factory answer` writes, and the job
+goes back to intake in the same run. A non-zero exit, an empty answer or the timeout means no answer: the job stays
+in `needs-info`, as without the setting. The command's files (`questions.json`, `answer.txt`, `stderr.txt`, `rc`) are
+in the job folder's `answer-wait-<k>/`, and `job.json`'s history has `wait-started` and `wait-ended` events. Intake's
+prompt line says `Answers: wait.`; a copilot job's `drive` waits the same way.
+
 ## What is where
 
 | Piece | Path | Job |
