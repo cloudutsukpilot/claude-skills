@@ -1,6 +1,7 @@
 # Workflow shared by every level
 
-Every diagram skill runs the same seven steps; only steps 2 and 3 differ by level.
+Every diagram skill runs the same nine steps; only steps 2 and 3 differ by level. Steps 7 (adjust) and 8
+(publish) run when the owner wants them.
 
 `PLUGIN` is the plugin folder: two levels above the skill's base directory (it holds `engine/`,
 `scripts/`, `reference/`, `templates/` and `examples/`).
@@ -54,16 +55,7 @@ from jsDelivr) and Font Awesome (sidebar and player icons, from cdnjs).
 If `diagrams/<name>/layout.yml` exists (the owner's hand placement), the build uses its positions and
 sizes; see "Hand placement" in [data-format.md](data-format.md). Never delete or rewrite it when the
 content changes: a new component is placed beside the arranged ones and `validate.py` names it.
-To arrange it, run `python3 scripts/studio.py diagrams/<name>/diagram.yml` (`--host tailscale` to open it
-from another machine) and give the owner the address it prints. It stops after the first good Save, with
-`layout.yml` written and `index.html` rebuilt, so run it in the background and wait for it to exit; then
-run `preview.cjs` again. A Save the validator rejects changes nothing and the page shows why. Without the
-studio, `?edit=1` on the built page downloads `layout.yml` instead ("Edit mode" in
-[data-format.md](data-format.md)).
-
-**Embedding** in a site (Jekyll, Hugo, MkDocs, Docusaurus, a wiki): copy `index.html` into the site's
-static files and embed it with
-`<iframe src="/diagrams/<name>/index.html" style="width:100%;height:860px;border:0" loading="lazy"></iframe>`.
+The owner arranges it in step 7.
 
 ## 6. Check in a real browser
 
@@ -94,8 +86,63 @@ also `edge-panel.png` and the `view-*.png` files; at level 3 also `player-open.p
 Fix what looks wrong (overlaps, a level with too many components, unreadable labels), rebuild and
 check again.
 
-## 7. Report
+## 7. Adjust (when the owner wants to arrange it)
+
+After the first good preview, offer the owner the studio: they move components and groups and change
+their size in the browser, and you keep doing the content. Placement and size are all it changes;
+labels, arrows, facts and use cases still change through `diagram.yml`.
+
+```bash
+python3 "$PLUGIN/scripts/studio.py" diagrams/<name>/diagram.yml --host tailscale   # or 127.0.0.1 (default)
+```
+
+- Run it **in the background** and give the owner the address it prints (`http://<host>:8940/`, which
+  opens the page in edit mode). `--host tailscale` binds the machine's Tailscale address so they can open
+  it from another machine; if that fails (no Tailscale), use the default `127.0.0.1` on the machine they
+  sit at. Port in use: `--port <another>` (or `--port 0` for any free one).
+- Tell them how: drag to move (a group by its header), the corner handle to resize, arrow keys to nudge,
+  double-click to open a group, Auto to give a container back to the automatic layout, Save (or Ctrl+S).
+- **Wait for it to exit.** It stops after the first good Save, with `layout.yml` written next to
+  `diagram.yml` and `index.html` rebuilt (exit 0). A Save the validator rejects changes nothing: the page
+  shows why and the studio keeps running. Exit 2 means the page could not be built at start.
+- Then run step 6 again on the arranged page and read the screenshots: the shape and overlap checks
+  apply to the hand placement too.
+
+Never delete or rewrite `layout.yml` when the content changes: a component added later is placed beside
+the arranged ones and `validate.py` names it, so offer the studio again. Without the studio, `?edit=1` on
+the built page downloads `layout.yml` instead ("Edit mode" in [data-format.md](data-format.md)).
+
+## 8. Publish (when the diagram goes into a site)
+
+When the diagram is for a blog post or a repo's docs, publish the built page into that site's repo:
+
+```bash
+python3 "$PLUGIN/scripts/publish.py" diagrams/<name>/diagram.yml --site <site repo> --post <post file>
+```
+
+It builds the page (with `layout.yml`), copies it to `<site>/assets/diagrams/<name>/index.html`
+(`--dest` for another folder; logos are inlined, so the one file is all the site needs) and embeds it in
+the post with an iframe:
+
+```html
+<iframe src="/assets/diagrams/<name>/index.html" title="<name> diagram" style="width:100%;height:860px;border:0" loading="lazy" allowfullscreen></iframe>
+```
+
+- Where it goes: put a line `<!-- diagram: <name> -->` in the post where the diagram belongs, and the
+  iframe goes right after it; `--append` puts it at the end instead. With neither, it exits 1 and changes
+  nothing. A post that already embeds the page is left as it is (the copy updated the page), so publish
+  again after every change. `--height` sets the iframe's height (default 860).
+- Keep the sources (`diagram.yml`, `layout.yml`) out of the site's published files. In a Jekyll site
+  make the diagram under a folder starting with `_` (`_diagrams/<name>/`), which Jekyll does not publish.
+  A page without front matter is copied as it is.
+- Run the site's own checks (its build and link checker) and open the page through the site's local
+  server, not only `file://`.
+- Publishing is the owner's request to commit: commit on a branch in the site's repo and open a pull
+  request, following the repo's rules. Never push to its main branch.
+
+## 9. Report
 
 Tell the user: the file paths, what each level shows, the views and use cases, what you could not
-verify (facts marked planned or left out), the preview result and the screenshots you read. Commit
-only when the user asks.
+verify (facts marked planned or left out), the preview result and the screenshots you read, and, when
+you ran steps 7 and 8, the saved `layout.yml`, the published page and the pull request. Commit only when
+the user asks (publishing counts).

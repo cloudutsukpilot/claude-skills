@@ -2,7 +2,7 @@
 
 **Status (2026-12-06):** In progress. Steps 0 to 3 are merged: the template fix (#59, 1.15.2), hand
 placement (#60, 1.16.0), edit mode (#61, 1.17.0) and the studio server (#62, 1.18.0). Step 4 (skill wiring)
-is next.
+is in progress on branch `diagram-studio-skills` (1.19.0).
 
 ## Goal
 
@@ -56,7 +56,7 @@ publish: merge layout.yml → validate → build → preview.cjs → copy to the
 | 1. `layout.yml` format, engine reads it, `build.py` merge, `validate.py` checks, docs (1.16.0) | Done (2026-12-06) | #60 | |
 | 2. Edit mode in `diagram.js` (drag, resize, snap, undo, reset, Save) (1.17.0) | Done (2026-12-06) | #61 | |
 | 3. `scripts/studio.py` (serve, `POST /__studio/layout`, validate, write `layout.yml`, rebuild, stop) (1.18.0) | Done (2026-12-06) | #62 | Checked: `edit-check.cjs --studio 1` against a live studio, a rejected Save (422, nothing written), the Origin check (403), stop after Save (exit 0), `--host tailscale`, `preview.cjs` on the rebuilt page |
-| 4. Skills: an "Adjust" step in level 1/2/3 and a publish step (blog: `assets/diagrams/<name>/` + iframe in the post) | Next | — | |
+| 4. Skills: an "Adjust" step in level 1/2/3 and a publish step (blog: `assets/diagrams/<name>/` + iframe in the post) (1.19.0) | In progress (2026-12-06) | branch `diagram-studio-skills` | Steps 7 (adjust) and 8 (publish) in `workflow.md` and the three skills; `scripts/publish.py` (build, copy, embed after a `<!-- diagram: <name> -->` marker). Merge the PR |
 | 5. Release (version bump, tag), install on the Spark, first real diagram arranged and published | Planned | — | |
 
-Waiting on you: the go-ahead for step 4.
+Waiting on you: merging the step 4 PR.

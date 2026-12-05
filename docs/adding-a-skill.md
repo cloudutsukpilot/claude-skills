@@ -98,6 +98,16 @@ CHROME=$CHROME node $P/scripts/edit-check.cjs --url http://127.0.0.1:8940/index.
 kill %1
 ```
 
+`publish.py` into a scratch site (a post with the marker gets the iframe once; a second run changes nothing):
+
+```bash
+rm -rf /tmp/diagram-preview/site && mkdir -p /tmp/diagram-preview/site/_posts
+printf -- '---\ntitle: t\n---\n\n<!-- diagram: studio -->\n' > /tmp/diagram-preview/site/_posts/p.md
+python3 $P/scripts/publish.py /tmp/diagram-preview/studio/diagram.yml --site /tmp/diagram-preview/site --post _posts/p.md
+python3 $P/scripts/publish.py /tmp/diagram-preview/studio/diagram.yml --site /tmp/diagram-preview/site --post _posts/p.md | grep -q 'already embeds'
+test -f /tmp/diagram-preview/site/assets/diagrams/studio/index.html && grep -c '<iframe' /tmp/diagram-preview/site/_posts/p.md
+```
+
 ## Trying a change locally before pushing
 
 ```

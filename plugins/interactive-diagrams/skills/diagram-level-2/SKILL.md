@@ -82,7 +82,23 @@ deepest level, `panel.png`, `card.png`, `edge-panel.png` (exchange first, certif
 The preview also prints each level's shape: from level 1 down, width ÷ height must stay between 0.5 and
 2.0 (it fails otherwise); fix the layout keys above, rebuild and check again.
 
-## 7. Report
+## 7. Adjust (offer it)
+
+Ask the owner whether they want to arrange the diagram by hand. If so, run
+`python3 "$PLUGIN/scripts/studio.py" diagrams/<name>/diagram.yml --host tailscale` **in the background**,
+give them the address it prints and how to use it (drag, corner handle to resize, double-click a group,
+Save), and wait for it to exit: it stops after the first good Save with `layout.yml` written and
+`index.html` rebuilt. Then run step 6 again. Details: `workflow.md` step 7. Never delete `layout.yml`.
+
+## 8. Publish (when it goes into a site)
+
+For a blog post or a repo's docs: put `<!-- diagram: <name> -->` in the post where the diagram belongs,
+then `python3 "$PLUGIN/scripts/publish.py" diagrams/<name>/diagram.yml --site <site repo> --post <post>`
+(copies the page to `assets/diagrams/<name>/` and embeds it with an iframe). Run the site's own checks,
+then commit on a branch and open a pull request in the site's repo. Details: `workflow.md` step 8.
+
+## 9. Report
 
 Paths, what each level and view shows, which certificates you verified and which came from the user,
-the preview result. Commit only when asked.
+the preview result, and the saved `layout.yml`, the published page and the pull request when you ran
+steps 7 and 8. Commit only when asked (publishing counts).
