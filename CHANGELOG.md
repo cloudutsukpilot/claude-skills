@@ -17,6 +17,11 @@ decision D7).
 - `queue` prints `answers wait`, `advance <job> needs-info` names the command to run, intake's prompt line says
   `Answers: wait.`, and a copilot job's `drive` waits the same way.
 
+## interactive-diagrams 1.15.2 — 2026-12-04
+
+- `validate.py`: the templates' `meta.as_of` placeholder (`<YYYY-MM-DD, …>`) is a warning, not an error, so the
+  three templates pass the pre-PR checks again. Any other value that is not a date is still an error.
+
 ## interactive-diagrams 1.15.1 — 2026-12-03
 
 People always start on the left.
