@@ -1,9 +1,8 @@
 # Plan: diagram studio (arrange a generated diagram by hand)
 
-**Status (2026-12-03):** In progress. Steps 1 (hand placement, 1.16.0) and 2 (edit mode, 1.17.0) are built and
-checked on branches `diagram-studio-layout` and `diagram-studio-edit` (stacked); their PRs open once
-`interactive-diagrams-1.15.0` (uncommitted work in progress) is merged, because all change
-`engine/diagram.js` and the version number.
+**Status (2026-12-06):** In progress. Steps 0 to 3 are merged: the template fix (#59, 1.15.2), hand
+placement (#60, 1.16.0), edit mode (#61, 1.17.0) and the studio server (#62, 1.18.0). Step 4 (skill wiring)
+is next.
 
 ## Goal
 
@@ -53,10 +52,11 @@ publish: merge layout.yml → validate → build → preview.cjs → copy to the
 
 | Step | Status | PRs | Left |
 |---|---|---|---|
-| 1. `layout.yml` format, engine reads it, `build.py` merge, `validate.py` checks, docs (1.16.0) | In progress (2026-12-03) | branch `diagram-studio-layout` | Built and checked (validator cases, preview on the example and on an arranged copy). Rebase on 1.15.0 when it merges, re-run the checks, open the PR |
-| 2. Edit mode in `diagram.js` (drag, resize, snap, undo, reset, Save) (1.17.0) | In progress (2026-12-03) | branch `diagram-studio-edit` | Built and checked: `edit-check.cjs` (18 checks), saved file rebuilt to the same positions (0 px off), `preview.cjs` on the example and on an arranged copy. Rebase with step 1, open the PR after step 1's |
-| 3. `scripts/studio.py` (serve, `POST /layout`, write `layout.yml`, rebuild, reload) | Planned | — | |
-| 4. Skills: an "Adjust" step in level 1/2/3 and a publish step (blog: `assets/diagrams/<name>/` + iframe in the post) | Planned | — | |
+| 0. Template check fix, needed by the pre-PR checks (1.15.2) | Done (2026-12-06) | #59 | |
+| 1. `layout.yml` format, engine reads it, `build.py` merge, `validate.py` checks, docs (1.16.0) | Done (2026-12-06) | #60 | |
+| 2. Edit mode in `diagram.js` (drag, resize, snap, undo, reset, Save) (1.17.0) | Done (2026-12-06) | #61 | |
+| 3. `scripts/studio.py` (serve, `POST /__studio/layout`, validate, write `layout.yml`, rebuild, stop) (1.18.0) | Done (2026-12-06) | #62 | Checked: `edit-check.cjs --studio 1` against a live studio, a rejected Save (422, nothing written), the Origin check (403), stop after Save (exit 0), `--host tailscale`, `preview.cjs` on the rebuilt page |
+| 4. Skills: an "Adjust" step in level 1/2/3 and a publish step (blog: `assets/diagrams/<name>/` + iframe in the post) | Next | — | |
 | 5. Release (version bump, tag), install on the Spark, first real diagram arranged and published | Planned | — | |
 
-Waiting on you: merging 1.15.0 (another session's work), then the step 1 and step 2 PRs.
+Waiting on you: the go-ahead for step 4.
