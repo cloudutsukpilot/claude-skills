@@ -2,6 +2,14 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## project-manager 0.3.5 — 2026-12-05
+
+`epic.py set` keeps a value with a colon as text.
+
+- `set` read each value as YAML, so `left=Policy Reporter: sign-in, tile` became a mapping and was written back as
+  `"{'Policy Reporter': 'sign-in, tile'}"`, which the Progress table then showed. No front matter field takes a
+  mapping, so a value that parses as one is now kept as the text you typed. Lists, numbers and dates still parse.
+
 ## interactive-diagrams 1.15.1 — 2026-12-03
 
 People always start on the left.

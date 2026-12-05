@@ -513,6 +513,9 @@ def parse_value(raw: str):
         v = yaml.safe_load(raw)
     except yaml.YAMLError:
         return raw
+    if isinstance(v, dict):
+        # No front matter field takes a mapping: "left=Policy Reporter: sign-in, tile" is text with a colon.
+        return raw
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
