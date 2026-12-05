@@ -179,3 +179,26 @@ sizes:
 - Stable layout only: ignored with `layout: auto` or a `map:`.
 - `preview.cjs` still fails on overlaps; the width ÷ height shape check only gives notes for a diagram
   arranged by hand.
+- In a container arranged by hand, an open group pushes its neighbours only as far as a 16-unit margin
+  (not ELK's wider spacing), so what was arranged stays where it was put.
+
+### Edit mode
+
+Open the built page with `?edit=1` (or put `data-edit` on the figure) to arrange it in the browser. Reader
+mode is unchanged; edit mode needs the stable layout.
+
+| Action | How |
+|---|---|
+| Select | Click a component or a group's header (a click no longer opens the panel or the group) |
+| Open, close | Double-click a component with children, or an open group's header; level buttons still work |
+| Move | Drag a component, or an open group by its header or frame (its children come along) |
+| Resize | Drag the square handle at the selection's corner: a component scales (0.5 to 3), an open group's frame grows or shrinks |
+| Nudge | Arrow keys move the selection 8 units (Shift: 1) |
+| Snap | On by default: positions round to an 8-unit grid |
+| Undo, redo | The buttons, Ctrl+Z, Ctrl+Shift+Z (or Ctrl+Y) |
+| Auto | Gives the selected component's container back to the automatic layout and drops its size |
+| Reset all | Drops every hand placement |
+| Save | The button or Ctrl+S: POSTs `layout.yml` to `__studio/layout` next to the page (`data-save-url` on the figure changes it); without a server (a `file://` page, a static host) it downloads `layout.yml` instead |
+
+The first change in a container saves every child of it where it is drawn at that moment (pushes by open
+groups included), so nothing else moves. The page warns before closing with unsaved changes.
