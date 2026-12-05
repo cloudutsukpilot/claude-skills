@@ -198,6 +198,16 @@ wait for a reply: drive every job until it reaches a stage that waits for the us
 line and decide with stated assumptions instead of asking. The final report is the same as step 4, and
 for a `needs-info` job it quotes the questions.
 
+**Waiting for an answer.** When `factory.py queue` prints `answers wait` (`FACTORY_WAIT_FOR_ANSWER` is set, as on
+an Agent Substrate actor that is paused while it waits), a job that reaches `needs-info` doesn't end the run. After
+`factory.py advance <job> needs-info`, run `factory.py await-answer <job>` with Bash (timeout 600000), again each
+time it prints `waiting: …`; keep driving the other jobs meanwhile. It hands intake's questions to that command and
+prints one of:
+- `answered (answer-<k>.md) → intake`: run the job from **intake** again (it reads the answer), in this run.
+- `no answer (<why>)`: the job stays in `needs-info`, exactly as without the setting: report it as waiting, with
+  the questions.
+Never answer the questions yourself and never stop the command early.
+
 ### /factory status
 
 `factory.py status` (its last column is each job's PR link). Once a job has a PR, `factory.py` also publishes its
@@ -274,7 +284,8 @@ the job and tell the user.
   `build (tier quick: …)` for a quick job, whose short spec.md `factory.py` wrote (no spec writer: run it from
   **build**). A `REFUSED:` about the tier (quick for a job that isn't low risk, a changed hint without a `## Tier`
   reason, quick with no criteria) follows the refusal rule above; `NEEDS-INFO` → `factory.py advance <job> needs-info` and tell the user
-  the questions (the `## Questions` section); `REJECT` → `factory.py advance <job> rejected` and tell the user
+  the questions (the `## Questions` section; with `answers wait`, run `factory.py await-answer <job>` as in
+  section 2's *Waiting for an answer*); `REJECT` → `factory.py advance <job> rejected` and tell the user
   why.
 - **spec**: spawn spec-writer (`Write the spec.`, or `Revise the spec. Reason: critique.md.` when the job came
   back from **critique**), then `factory.py advance <job> build`. It prints `build`, or `critique` for a complex job
@@ -329,7 +340,8 @@ the job and tell the user.
   `escalate_paths`). For a task in `epic/` it first closes the task in the job's branch and pushes that commit
   (`status: done`, the checks QA verified ticked, a `factory` entry under `## Comments`, EPIC.md's Progress row);
   a `warning:` that it couldn't (a dirty worktree, a refused push) doesn't stop the job: report it.
-- **needs-info / recommended / needs-human**: waiting for the user. Don't move it.
+- **needs-info / recommended / needs-human**: waiting for the user. Don't move it (a `needs-info` job with
+  `answers wait` is moved only by `factory.py await-answer`).
 
 ## 3a. Recovery: failed and stuck agent steps
 

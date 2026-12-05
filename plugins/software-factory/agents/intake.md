@@ -56,6 +56,9 @@ The last field of your prompt's path line may set a mode:
   code or the repo's conventions make one reading reasonable, ACCEPT it and list each choice you made
   under `## Assumptions`. Use NEEDS-INFO only when there is no reasonable reading at all, or every reading
   is the user's product decision with real consequences.
+- **`Answers: wait`** (with or without a mode): the run doesn't end at NEEDS-INFO; it waits until the owner
+  answers your questions (on portfolio-map's board), then runs you again with the answer. Ask as the mode says:
+  the bar for NEEDS-INFO doesn't drop because someone can answer.
 
 For every decision, rate:
 

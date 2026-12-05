@@ -2,6 +2,21 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.18.0 — 2026-12-06
+
+A run that can be paused waits for the answer to intake's questions instead of ending (Agent Substrate, homelab-gitops
+decision D7).
+
+- `FACTORY_WAIT_FOR_ANSWER=<command>`: a job that reaches `needs-info` runs `factory.py await-answer <job>`, which
+  starts the command once, detached, with `{"job", "feature", "questions": [{"n", "question", "options",
+  "recommended"}], "markdown"}` on stdin. The command blocks until it has the answer and prints it on stdout; the
+  answer is kept as `answer-<k>.md` (the `/factory answer` path) and the job goes back to intake in the same run.
+  Each call waits at most 9 minutes and prints `waiting` until the command ends.
+- A non-zero exit, an empty answer or `FACTORY_WAIT_FOR_ANSWER_TIMEOUT` (minutes; unset or 0: no limit) leaves the
+  job in `needs-info`, as before. Without the setting nothing changes.
+- `queue` prints `answers wait`, `advance <job> needs-info` names the command to run, intake's prompt line says
+  `Answers: wait.`, and a copilot job's `drive` waits the same way.
+
 ## interactive-diagrams 1.15.1 — 2026-12-03
 
 People always start on the left.
