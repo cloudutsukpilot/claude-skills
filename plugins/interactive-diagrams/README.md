@@ -35,14 +35,22 @@ Requirements: Python 3 with PyYAML. For the browser check (`scripts/preview.cjs`
 Chromium (`scripts/setup.sh` installs `playwright-core` into `~/.cache/interactive-diagrams` and finds
 one). The built page loads ELK from jsDelivr and Font Awesome from cdnjs; everything else is inline.
 
-Embed in any site with an iframe:
-`<iframe src="/diagrams/my-system/index.html" style="width:100%;height:860px;border:0" loading="lazy"></iframe>`.
+To publish it into a site (a blog post, a repo's docs), put `<!-- diagram: my-system -->` in the post where
+it belongs and run:
+
+```bash
+python3 scripts/publish.py diagrams/my-system/diagram.yml --site ../my-blog --post _posts/my-post.md
+```
+
+It builds the page, copies it to `assets/diagrams/my-system/index.html` in the site and embeds it after the
+marker with `<iframe src="/assets/diagrams/my-system/index.html" …>`; commit that in the site's repo. Any
+other site: copy `index.html` into its static files and embed it with an iframe.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `skills/diagram-level-{1,2,3}/SKILL.md` | The three skills (same seven sections each) |
+| `skills/diagram-level-{1,2,3}/SKILL.md` | The three skills (same nine sections each: steps 7 adjust and 8 publish are in `reference/workflow.md`) |
 | `reference/workflow.md` | Standard diagram layout, commands, checks: shared by every level |
 | `reference/structure.md`, `connections.md`, `stories.md` | The rules each level adds |
 | `reference/data-format.md` | Every key, with the level that introduces it |
@@ -54,6 +62,7 @@ Embed in any site with an iframe:
 | `engine/world.json` | Land outlines for the geo backdrop |
 | `scripts/validate.py`, `build.py`, `preview.cjs`, `setup.sh` | Validate, build, browser check, check setup |
 | `scripts/studio.py` | The diagram studio: serves one diagram in edit mode; Save validates, writes `layout.yml`, rebuilds |
+| `scripts/publish.py` | Builds a diagram, copies the page into a site (`assets/diagrams/<name>/`) and embeds it in a post with an iframe |
 | `scripts/edit-check.cjs` | Browser check of edit mode on the example (`?edit=1`), against a stub or a running studio (`--studio 1`) |
 
 ## Changing the engine

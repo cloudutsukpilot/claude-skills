@@ -2,6 +2,21 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.19.0 — 2026-12-06
+
+The skills use the diagram studio and publish into a site. (Step 4 of the diagram studio,
+`docs/plans/diagram-studio.md`.)
+
+- Every level skill has two new steps, in `reference/workflow.md` and each `SKILL.md`: **7. Adjust** offers
+  the owner the studio (run in the background, give them its address, wait for the Save, preview again) and
+  **8. Publish** puts the page into a site; Report is now step 9.
+- New `scripts/publish.py diagrams/<name>/diagram.yml --site <repo> [--post <post>] [--dest …] [--append]`:
+  builds the page (with `layout.yml`), copies it to `<site>/assets/diagrams/<name>/index.html` and embeds it
+  in the post with an iframe after a `<!-- diagram: <name> -->` marker (or at the end with `--append`). A
+  post that already embeds the page is left as it is; a post with no place for it changes nothing (exit 1).
+  It never commits.
+- Pre-PR checks: a publish of the example into a scratch site.
+
 ## interactive-diagrams 1.18.0 — 2026-12-04
 
 The diagram studio: `scripts/studio.py` serves one diagram in edit mode and saves what was arranged.
