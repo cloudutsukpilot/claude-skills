@@ -143,3 +143,39 @@ A packet needs one of `line`, `headers` or `body`. Never put a real token, key, 
 address in one: write `<token>`, `<api key>`, `example.com`. `validate.py` rejects anything that looks
 like a live token or key.
 
+
+## Hand placement (`layout.yml`)
+
+Arranging by hand (positions and sizes only; content stays in `diagram.yml`). The file sits next to the
+diagram: `layout.yml` beside `diagram.yml`, or `<stem>.layout.yml` beside `<stem>.yml`. `build.py` merges
+it into the page (`--no-layout` ignores it, `--layout PATH` picks another file) and `validate.py` checks it
+against the diagram. The diagram studio writes it; it can also be edited by hand.
+
+```yaml
+version: 1
+containers:              # __root = the top level; any other key is a component with children
+  __root:
+    customer: {x: 0, y: 0}
+    shop: {x: 260, y: 0}
+  shop:                  # a group's children: centers relative to the group's center
+    edge: {x: -100, y: -80}
+    apps: {x: 100, y: -80}
+sizes:
+  api: {scale: 1.5}      # a component (or a closed group) drawn 0.5 to 3 times its size
+  data: {w: 520, h: 260} # an open group's frame: at least this size, growing right and down
+```
+
+| Key | Notes |
+|---|---|
+| `containers.<id>.<child>` | `{x, y}`: the child's center while closed, in diagram units, relative to the container's center (the top level: the same frame ELK gives it). Opening a component still nudges its neighbours, as with the automatic layout |
+| `sizes.<id>.scale` | 0.5 to 3. The component reserves its scaled size, so arrows and neighbours make room |
+| `sizes.<id>.w`, `h` | Minimum open frame of a group |
+
+- One arrangement per container holds at every level. A container listed here is not placed by ELK,
+  `arrange: flow` or bands any more; its other containers still are.
+- A child the file does not list (added after the arrangement) goes in a column to the right of the
+  placed ones until it is arranged; `validate.py` warns about it. An id that no longer exists is an
+  error: arrange that container again or delete the entry.
+- Stable layout only: ignored with `layout: auto` or a `map:`.
+- `preview.cjs` still fails on overlaps; the width ÷ height shape check only gives notes for a diagram
+  arranged by hand.

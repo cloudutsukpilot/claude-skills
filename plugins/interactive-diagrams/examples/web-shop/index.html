@@ -3331,12 +3331,33 @@ body.dgm-full-open {
       return this.data.subs === 'canvas' && n.sub;
     }
 
+    // A closed component's size: drawn at its natural size (baseLeafSize) and scaled by `scale` from the
+    // hand placement (layout.yml), so it reserves its scaled size among its siblings.
     leafSize(n) {
+      const s = this.baseLeafSize(n);
+      const k = this.sizeOf(n.id).scale || 1;
+      return k === 1 ? s : { ...s, w: Math.ceil(s.w * k), h: Math.ceil(s.h * k), k };
+    }
+
+    baseLeafSize(n) {
       const lines = wrap(n.label, 16);
       const sub = this.subOnCanvas(n) ? wrap(n.sub, 20) : [];
       const w = Math.max(DISC + 34, ...lines.map((l) => l.length * 7.6 + 14), ...sub.map((l) => l.length * 6.9 + 14));
       const h = 6 + DISC + 10 + lines.length * 16 + sub.length * 14 + 6;
       return { w: Math.ceil(w), h: Math.ceil(h), lines, sub };
+    }
+
+    // Hand placement (layout.yml next to diagram.yml, merged by build.py as `placement`): pinned centers
+    // of a container's children, relative to the container's center as in baseLayouts (the top level's
+    // as ELK left them), and sizes. Stable layout only; a map places by lat/lon.
+    pinsOf(cid) {
+      const c = this.data.placement && this.data.placement.containers;
+      return (this.stable && c && c[cid]) || null;
+    }
+
+    sizeOf(id) {
+      const s = this.data.placement && this.data.placement.sizes;
+      return (this.stable && s && s[id]) || {};
     }
 
     // Visible arrows: each data edge redrawn between the components that stand for its ends; arrows
@@ -3417,7 +3438,7 @@ body.dgm-full-open {
     }
 
     isFlow(cid) {
-      if (!this.stable) return false;
+      if (!this.stable || this.pinsOf(cid)) return false;
       const n = cid === '__root' ? null : this.nodes.get(cid);
       return ((n && n.arrange) || this.data.arrange) === 'flow';
     }
@@ -3510,12 +3531,42 @@ body.dgm-full-open {
                 b.y -= (y0 + y1) / 2;
               }
             }
+            this.applyPins(C, m);
             base.set(C.id, m);
           })
         );
         return base;
       })();
       return this.basePromise;
+    }
+
+    // A container with hand placement: its pinned children take their saved centers; a child the file
+    // does not list (added since) goes in a column to the right of the pinned ones, in model order.
+    applyPins(C, m) {
+      const pins = this.pinsOf(C.id);
+      if (!pins) return;
+      const loose = [];
+      let [x1, y0] = [-Infinity, Infinity];
+      for (const k of C.kids) {
+        const b = m.get(k.id);
+        const p = pins[k.id];
+        if (!b) continue;
+        if (p && Number.isFinite(+p.x) && Number.isFinite(+p.y)) {
+          b.x = +p.x;
+          b.y = +p.y;
+          x1 = Math.max(x1, b.x + b.w / 2);
+          y0 = Math.min(y0, b.y - b.h / 2);
+        } else loose.push(b);
+      }
+      if (!loose.length || x1 === -Infinity) return;
+      let y = y0;
+      const x = x1 + 64;
+      const w = Math.max(...loose.map((b) => b.w));
+      for (const b of loose) {
+        b.x = x + w / 2;
+        b.y = y + b.h / 2;
+        y += b.h + 40;
+      }
     }
 
     // Stable layout: each component sits at its base center. An open group's frame is centered on that
@@ -3568,6 +3619,10 @@ body.dgm-full-open {
             x1 += grow;
           }
         }
+        // A frame resized by hand (layout.yml `sizes: {group: {w, h}}`) grows right and down to that size.
+        const want = this.sizeOf(n.id);
+        if (want.w > x1 - x0) x1 = x0 + +want.w;
+        if (want.h > y1 - y0) y1 = y0 + +want.h;
         if (y1 - y0 < 80) y1 = y0 + 80;
         const w = Math.max(2 * Math.max(-x0, x1), s.w);
         const h = Math.max(2 * Math.max(-y0, y1), s.h);
@@ -4082,7 +4137,8 @@ body.dgm-full-open {
 
     place(el, p, n, animate) {
       el.style.transition = animate ? `transform ${MOVE_MS}ms ease, opacity ${MOVE_MS}ms ease` : 'none';
-      el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+      // A leaf with a hand-set `scale` is drawn at its natural size and scaled here.
+      el.style.transform = `translate(${p.x}px, ${p.y}px)` + (el.dataset.k && el.dataset.kind !== 'group' ? ` scale(${el.dataset.k})` : '');
       if (el.dataset.kind === 'group') {
         const rect = el.querySelector('.dgm-frame');
         rect.style.transition = animate ? `width ${MOVE_MS}ms ease, height ${MOVE_MS}ms ease` : 'none';
@@ -4104,9 +4160,12 @@ body.dgm-full-open {
     }
 
     drawLeaf(n, s) {
+      const k = s.k || 1;
+      if (k !== 1) s = this.baseLeafSize(n);
       const g = make('g', { class: 'dgm-node' + (n.tone ? ' dgm-tone' : '') + (n.kids.length ? ' is-collapsible' : '') + (hasInfo(n) ? ' has-detail' : ''), tabindex: 0, role: 'button', style: `--dgm-c: ${n.c}`, 'data-id': n.id }, this.nodeLayer);
       const label = n.kids.length ? `${n.label}: expand` : hasInfo(n) ? `${n.label}: details` : n.label;
       g.setAttribute('aria-label', label);
+      if (k !== 1) g.dataset.k = k;
       const cx = s.w / 2;
       const cy = 6 + DISC / 2;
       make('rect', { class: 'dgm-hit', x: 0, y: 0, width: s.w, height: s.h, rx: 10 }, g);
@@ -5673,7 +5732,7 @@ body.dgm-full-open {
         const p = rep && this.pos.get(rep);
         if (!p) return;
         const cx = p.x + p.w / 2;
-        const cy = p.group ? p.y + 22 : p.y + 6 + DISC / 2;
+        const cy = p.group ? p.y + 22 : p.y + (6 + DISC / 2) * ((p.size && p.size.k) || 1);
         const colour = result === 'fail' ? '#EF4444' : result === 'done' ? 'var(--dgm-accent)' : '#22C55E';
         const g = make('g', { class: `dgm-burst is-${result}`, transform: `translate(${cx},${cy})` }, this.pointerLayer);
         const ring = make('circle', { class: 'dgm-burst-ring', r: DISC / 2, style: `stroke:${colour}` }, g);
