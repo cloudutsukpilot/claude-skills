@@ -736,7 +736,8 @@
     constructor(root) {
       this.root = root;
       this.data = JSON.parse(root.querySelector('.dgm-data').textContent);
-      this.base = root.dataset.iconBase || '/assets/img/icons/';
+      // build.py sets data-icon-base="" (logos are data: URIs or https addresses); an empty base is a base.
+      this.base = root.dataset.iconBase ?? '/assets/img/icons/';
       this.uid = root.id;
       this.svg = root.querySelector('.dgm-svg');
       this.stage = root.querySelector('.dgm-stage');
@@ -2007,7 +2008,7 @@
       if (isLogo(icon)) {
         make('rect', { class: 'dgm-logo-tile', x: cx - size / 2, y: cy - size / 2, width: size, height: size, rx: size / 5 }, g);
         const pad = size * 0.14;
-        make('image', { href: this.base + String(icon).replace(/^\/+/, ''), x: cx - size / 2 + pad, y: cy - size / 2 + pad, width: size - 2 * pad, height: size - 2 * pad, preserveAspectRatio: 'xMidYMid meet' }, g);
+        make('image', { href: /^(https?:|data:)/.test(String(icon)) ? String(icon) : this.base + String(icon).replace(/^\/+/, ''), x: cx - size / 2 + pad, y: cy - size / 2 + pad, width: size - 2 * pad, height: size - 2 * pad, preserveAspectRatio: 'xMidYMid meet' }, g);
       } else {
         const ic = make('g', { class: 'dgm-icon', transform: `translate(${cx},${cy}) scale(${(size / 24).toFixed(3)})` }, g);
         ic.innerHTML = ICONS[icon] || ICONS.server;

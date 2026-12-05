@@ -2,6 +2,13 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## interactive-diagrams 1.19.1 — 2026-12-06
+
+- Logos load again: a built page sets `data-icon-base=""`, but the engine read an empty base as unset and put
+  `/assets/img/icons/` in front of every logo, so `si:<slug>`, https and `logos/` icons failed to load. An empty
+  base now counts as a base, and an https or `data:` logo is used as it is. Found by the first real diagram
+  (step 5 of the diagram studio); the example uses no logos, so its checks never saw it.
+
 ## interactive-diagrams 1.19.0 — 2026-12-06
 
 The skills use the diagram studio and publish into a site. (Step 4 of the diagram studio,
