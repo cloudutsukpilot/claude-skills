@@ -618,6 +618,12 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(run(*self.r, "render", "--check")[0], 1)
 
     # Part B --------------------------------------------------------------------------------
+    def test_set_keeps_a_value_with_a_colon_as_text(self):
+        f = "epic/00-foundations/001-api-skeleton.md"
+        text = "Policy Reporter: sign-in and every cluster in the UI; the alert (043)"
+        self.assertEqual(run(*self.r, "set", f, f"summary={text}")[0], 0)
+        self.assertEqual(epic.split((self.repo / f).read_text())[0]["summary"], text)
+
     def test_b01_set_refuses_a_pair_without_equals(self):
         f = self.repo / "epic" / "00-foundations" / "001-api-skeleton.md"
         before = f.read_text()
