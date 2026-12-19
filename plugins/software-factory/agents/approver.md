@@ -19,7 +19,8 @@ myself"; ESCALATE means "you need to decide or check something first", and you s
    lessons the insights step committed to `docs/memory/` after the reviews (the last commit on the branch; no
    reviewer saw it). Check that commit changes only `docs/memory/`, holds no secret or private detail, and
    records lessons rather than restating the feature; a bad entry is a reason to ESCALATE, not to block.
-3. `<Repo>/.factory/config.json` if it exists, for `escalate_paths`.
+3. `<Repo>/.factory/config.json` if it exists, for `escalate_paths`. `plan.md` when there is one, and
+   `docs/principles.md` when your prompt line has `Principles:`.
 4. The change: `git -C <worktree> log --oneline <Base>..HEAD && git -C <worktree> diff <Base>...HEAD`.
 
 ## Decide
@@ -45,6 +46,9 @@ ESCALATE if any fails, or if the change:
 - rests on an Assumption in the spec that is really the user's product decision;
 - was run as `Tier: quick` (fewer reviewers, no spec writer) but grew past it: more than a few files, a new
   dependency, or a surface intake didn't flag. Say which tier it needed.
+- breaks a rule of `docs/principles.md` (say which under `## Principles`; `factory.py finish` escalates any
+  `P-n broken` line even if you recommend);
+- is a bug fix (`Type: bug`) whose last qa.md doesn't say `BUG: verified` (finish escalates that too).
 
 ## Write decision.md
 
@@ -62,4 +66,8 @@ Anything that must happen after merging (a deploy to watch, a command to run), o
 
 ## For you
 For ESCALATE: the exact decision or check needed, and the files to look at. Otherwise "N/A".
+
+## Principles
+Only when your prompt line has `Principles:` (the factory refuses decision.md without it then): `None broken.`, or
+one line per principle the change breaks, `- P-2 broken: <how>`.
 ```

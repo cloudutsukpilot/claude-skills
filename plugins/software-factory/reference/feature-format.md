@@ -60,6 +60,7 @@ Optional. Pointers: files, earlier PRs, constraints, things not to touch.
 | `phase` | no | The plan phase this feature delivers, as `<plan slug>/<phase number>`: `plan/11`, `blog-ux/2`. See *Plans, phases and sub-tasks*. |
 | `subtasks` | no | The feature's sub-tasks, as a list of strings. Without it, the bullets under `## Done when` are the sub-tasks. |
 | `complexity` | no | A hint for the tier: `quick`, `standard` or `complex`. Intake decides the tier and may override the hint, saying why. See *Complexity tiers*. |
+| `type` | no | `feature` (the default) or `bug`. A bug job commits a failing reproduce test before the fix, and the gate checks it fails before and passes after; give the steps in a `## Reproduce` section (what you do, what happens, what should happen). See *Bug jobs* in [specs-format.md](specs-format.md). Task files in `epic/` take it too. |
 | `references` | no | Files the factory should read with the feature: a list of repo paths, folders (`docs/adr/`) and globs (`src/board/*.tsx`; `*` also crosses `/`), relative to the repo root. They reach intake, the spec writer, the spec critic and the builder. `/factory check` refuses an entry that is absolute, a URL, leaves the repo (`..`) or matches no file. |
 | `agent` | no | The coding tool that works this feature: `claude` (Claude Code, the default) or `copilot` (GitHub Copilot CLI). Without it the feature takes its phase's tool (`phases: {<plan>/<n>: {agent: …}}` in `docs/project.yaml`), else the project's (`agent:` there), else `claude`. `factory.py agent-for <feature>` prints the tool and where it comes from; a copilot job is driven by `factory.py drive` (README, *Coding tool*). |
 
@@ -73,8 +74,13 @@ Optional. Pointers: files, earlier PRs, constraints, things not to touch.
   Only the code lens reviews it (configurable); QA still runs every criterion. Not for anything with risk above
   `low` or a security surface: such a feature runs as `standard` even with a quick hint.
 - **standard**: the full flow. The default without a hint.
-- **complex**: the full spec, then a spec critic (gaps, untestable criteria, missing edge cases, risky
-  assumptions) and one revision of the spec before the build.
+- **complex**: the full spec, then a plan (`plan.md`, the planner), then a spec critic (gaps, untestable
+  criteria, missing edge cases, risky assumptions, contradictions with the living specs, broken principles) and one
+  revision of the spec and the plan before the build.
+
+Every spec the spec writer writes cites, per acceptance criterion, the requirements it shows and covers each of this
+file's `## Done when` checks (or says why one is out of scope): write the checks so each can be covered. The format
+is in [specs-format.md](specs-format.md).
 
 ## Images
 

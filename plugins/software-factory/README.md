@@ -132,6 +132,50 @@ reason is then required). `factory.py advance <job> spec` records `tier`, `tier_
 The critique stage is internal: the published status shows it as `spec` (description `spec · critique`), and the
 status JSON carries an optional `tier`. A copilot job's `drive` follows the same tiers.
 
+### Specs and design: living specs, consistency, plan, bug mode, principles
+
+Ideas from [OpenSpec](https://openspec.dev/) and [Spec Kit](https://github.com/github/spec-kit), in the factory's own
+formats (0.19.0; the plan: `docs/plans/software-factory-specs.md`). Neither tool is installed or called.
+
+- **Living specs** (`specs.enabled`, default on): `docs/specs/<component>.md` says what each component does
+  today, one `### R-<component>-NNN <title>` block per requirement with a SHALL statement, `- Scenario:` and
+  `- Check:` lines ([reference/specs-format.md](reference/specs-format.md)). The spec writer reads the component's
+  file and lists what the job changes under `## Spec changes` in `spec.md` (`### ADDED|MODIFIED|REMOVED R-…`, each
+  with `- Criteria:` naming the acceptance criteria that show it). `factory.py finish` merges the changes whose
+  criteria the last QA round ticked into `docs/specs/`, as one commit in the job's branch, so the PR carries the
+  behaviour change next to the code; the others are named in the PR comment as left out. The status JSON carries
+  `spec_changes` (the merged ids). `factory.py init --specs` writes `docs/specs/README.md`.
+- **Consistency check** (`specs.consistency`, default on): `advance <job> build` from `spec` refuses a spec.md
+  whose acceptance criteria don't cite the requirements they show (`1. [R1] …`), whose requirements or Done when
+  checks aren't covered under `## Coverage` (`- D1: criteria 1, 3`, `- D2: out of scope: <why>`,
+  `- R4: no criterion: <why>`), or whose spec changes don't fit `docs/specs/` (an ADDED id that exists, a MODIFIED
+  one that doesn't). The refusal goes back to the spec writer like any other. `factory.py spec-check <job>` runs it
+  without moving the job; a quick job's script-written spec skips it.
+- **Plan step** (`plan.complex`, default on; `plan.standard`, default off): after the spec, the `planner` agent
+  (`agents/planner.md`, `models.planner`) writes `plan.md`: Approach, Files to change, Data and contracts, Risks and
+  rollback, and How it is tested, with a line per acceptance criterion (`advance` refuses one that skips a
+  criterion). On a complex job the spec critic reviews the spec and the plan together; a REVISE sends the spec to
+  the writer and then the plan to the planner (`Revise the plan. Reason: critique.md.`). The builder follows the
+  plan and reports `## Plan deviations` in build.md (refused without it). The stage is published as `spec`
+  (`spec · plan`).
+- **Bug mode** (`type: bug` on the feature or task, or intake's `TYPE: bug`): the builder commits a failing
+  reproduce test before the fix and names it in build.md (`## Reproduce test`: command and commit). The gate checks
+  out that commit and runs the command, which must fail, then runs it on the head, which must pass
+  (`## Bug: red-green` in `checks.md`; `bugs.red_green`, `bugs.timeout_minutes`). QA adds `BUG: verified | partial
+  | failed` under its verdict, and `finish` escalates anything but `verified`. The status JSON carries `type: bug`.
+- **Principles** (`principles.file`, default `docs/principles.md`): up to `principles.max_rules` (15) numbered
+  rules, `- P-1 <rule>`, that the repo never breaks. When the file has one, the spec writer, critic (finding kind
+  `principle`), planner, builder, reviewers and approver get `Principles: docs/principles.md` on their paths line;
+  decision.md must have `## Principles`, and a `P-n broken` line there makes `finish` escalate. `/factory init`
+  drafts the file with the owner; `factory.py principles-check` validates it.
+- **Drift check**: `factory.py specs-check [--base <ref>]` validates `docs/specs/` (ids, SHALL statements,
+  scenarios, `- Check:` lines that name a file that exists) and, with `--base`, warns when the branch changes a
+  component's files (`paths:` of its entry in `docs/project.yaml`) but not its spec. Add it to `checks.sh` to run
+  it in the gate and in CI.
+
+The spec critic's finding kinds are now `gap`, `untestable`, `edge-case`, `assumption`, `contradiction` (the spec
+changes a living requirement without saying so) and `principle`.
+
 ### References and images
 
 A feature can point at files: `references:` in its front matter, a list of repo paths, folders and globs
@@ -448,18 +492,19 @@ prompt line says `Answers: wait.`; a copilot job's `drive` waits the same way.
 | Piece | Path | Job |
 |---|---|---|
 | Orchestrator | `skills/factory/SKILL.md` | The session running `/factory`: spawns agents, calls the script; for a copilot job, `factory.py drive` |
-| Agents | `agents/intake.md`, `spec-writer.md`, `spec-critic.md` (complex tier), `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `insights.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder, the resolver and insights also commit) |
+| Agents | `agents/intake.md`, `spec-writer.md`, `planner.md` and `spec-critic.md` (complex tier), `builder.md`, `qa.md`, `resolver.md`, `reviewer.md`, `insights.md`, `approver.md` | Each reads files and writes exactly one (QA adds its screenshots; the builder, the resolver and insights also commit) |
 | Review lenses | `reference/lenses/{code,security,ui,infra,docs}.md` | What each reviewer looks for; a repo adds to them in `.factory/lenses/` |
+| Specs format | `reference/specs-format.md`, `templates/specs-README.md`, `templates/principles.md` | `docs/specs/` files and requirements, `## Spec changes` and `## Coverage` in spec.md, `docs/principles.md` |
 | Memory format | `reference/memory-format.md`, `templates/memory/*.md` | `docs/memory/` files and entries, the budget, the checklist matching, the insights step |
 | Spine | `scripts/factory.py` | Only writer of `job.json`; refuses illegal moves and every merge of a PR; the secret scan before the push and in the gate; the `checks.sh` proposal from CI (`init --propose-checks`); the tier decision, the quick spec and the critique check; references and images (recorded at `create`, validated by `check`); worktrees, gate, starting and undoing the base merge for the resolver and checking its result, the QA report check, push, PR, sync; retry, backoff and timeout bookkeeping; the memory parser, validator, pruning and checklist selection, and the insights commit check; publishes each job's status on its PR |
-| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `gate`, `qa`, `resolve`, `memory`, `tiers`, `recovery` |
+| Defaults | `templates/config.json` | Models, routing, protected paths, `publish_status`, `gate`, `qa`, `resolve`, `memory`, `tiers`, `specs`, `plan`, `bugs`, `principles`, `recovery` |
 | Copilot CLI notes | `reference/copilot-cli.md` | What the copilot path relies on, with sources |
-| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_adopt.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py`, `tests/test_tiers.py`, `tests/test_secret_scan.py`, `tests/test_init_checks.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), adopting a runner's job from its PR (a fresh clone, a bare origin and a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`), the complexity tiers (the decision, the quick spec, the critique round, routing, references and images, and each tier through both the session's commands and `drive`), the secret scan (a planted fake key failing the gate and refusing the push, history-only findings, the base's allowlist only, the job's own allowlist escalated, gitleaks missing; the real gitleaks when installed, else a stub), the checks proposed from CI (Python with uv, Node, Terraform, Go; PyYAML and the built-in parser): `python3 -m unittest discover -s plugins/software-factory/tests` |
+| Tests | `tests/test_status.py`, `tests/test_never_merge.py`, `tests/test_feature_format.py`, `tests/test_qa_recovery.py`, `tests/test_resolve.py`, `tests/test_adopt.py`, `tests/test_memory.py`, `tests/test_issue_keys.py`, `tests/test_coding_tool.py`, `tests/test_tiers.py`, `tests/test_secret_scan.py`, `tests/test_init_checks.py`, `tests/test_specs_design.py` | The published status, the merge refusal, the feature format, the QA stage and recovery, the resolver and update (on real git repos with a stub `gh`), adopting a runner's job from its PR (a fresh clone, a bare origin and a stub `gh`), the memory format, budget, checklist and insights step (two features in a row on a real git repo), Jira issue keys in the branch, commits and PR and the feature sub-tasks in qa.md, the coding tool (resolution, the Copilot agent files and command line, the deny rules, and `drive` from intake to `recommended` with a stub `copilot`), the complexity tiers (the decision, the quick spec, the critique round, routing, references and images, and each tier through both the session's commands and `drive`), the secret scan (a planted fake key failing the gate and refusing the push, history-only findings, the base's allowlist only, the job's own allowlist escalated, gitleaks missing; the real gitleaks when installed, else a stub), the checks proposed from CI (Python with uv, Node, Terraform, Go; PyYAML and the built-in parser), the specs and design steps (the consistency check, living specs merged at finish, the planner, bug mode's red-green gate, principles at finish, `specs-check`): `python3 -m unittest discover -s plugins/software-factory/tests` |
 
 Per repo, at runtime:
 
 - Job state: `<repo>/.factory/jobs/<job>/` (`job.json`, `feature.md`, `intake.md`, `spec.md` (written by
-  `factory.py` for a quick job), `critique.md` and older `critique-k.md` (complex),
+  `factory.py` for a quick job), `plan.md` (complex), `critique.md` and older `critique-k.md` (complex),
   `build.md`, `secret-scan.md` (a push the secret scan refused), `round-N/checks.md` (with `gitleaks.json` and
   `gitleaks.log`, redacted), `round-N/qa.md` and its screenshots, `round-N/review-<lens>.md`, any
   `round-N/timeout-<step>-k.md`, `checklist.md`, `insights.md` (and `insights-checks.md` when its commit was dropped), `decision.md`; after a conflict `resolve-context.md`, `resolve.md` (older ones

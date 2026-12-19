@@ -94,7 +94,8 @@ def git(*a):
 if role == "intake":
     (job / "intake.md").write_text("DECISION: ACCEPT\nRISK: low\nSURFACES: docs\n\n## Scope\n- a dark theme\n")
 elif role == "spec-writer":
-    (job / "spec.md").write_text("# Dark mode\n\n## Acceptance criteria\n1. The theme is dark\n")
+    (job / "spec.md").write_text("# Dark mode\n\n## Requirements\n1. The theme is dark.\n\n## Acceptance criteria\n"
+                                 "1. [R1] The theme is dark\n\n## Coverage\n- D1: criteria 1\n\n## Spec changes\nNone.\n")
 elif role == "builder":
     Path("app.txt").write_text("theme: dark\n")
     git("add", "app.txt")
@@ -172,7 +173,7 @@ class CopilotCommand(unittest.TestCase):
         self.assertIn("no shell", factory.render_copilot_agent("intake"))
         with TemporaryDirectory() as t:
             folder = factory.render_copilot_agents(Path(t))
-            self.assertEqual(len(list(folder.glob("software-factory-*.agent.md"))), 9)
+            self.assertEqual(len(list(folder.glob("software-factory-*.agent.md"))), 10)  # planner: 0.19.0
 
     def test_command_line(self):
         with TemporaryDirectory() as t, mock.patch.object(factory, "REPO", Path(t)):

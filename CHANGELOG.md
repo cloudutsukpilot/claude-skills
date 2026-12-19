@@ -53,6 +53,47 @@ diagram studio, `docs/plans/diagram-studio.md`.)
 - `scripts/edit-check.cjs`: a browser check of all of the above on the example, including the saved file;
   added to the checks before a PR. Reader mode is unchanged (`preview.cjs` passes as before).
 
+## software-factory 0.19.0 — 2026-12-20
+
+Specs and design, with ideas from OpenSpec and Spec Kit in the factory's own formats (plan phase 18,
+`docs/plans/software-factory-specs.md`). Neither tool is installed or called.
+
+- **Living specs** (`specs.enabled`, default on): `docs/specs/<component>.md`, one `### R-<component>-NNN <title>`
+  block per requirement (a SHALL statement, `- Scenario:`, `- Check:`). The spec writer reads the component's file
+  and lists `## Spec changes` in spec.md (`### ADDED|MODIFIED|REMOVED R-…`, each ADDED or MODIFIED with
+  `- Criteria:`). `finish` merges the changes whose criteria the last QA round ticked into `docs/specs/`, as one
+  commit in the job's branch, and names them in the PR comment (those left out too). `factory-status/v1` gains an
+  optional `spec_changes` (the merged ids). New `reference/specs-format.md`; `init --specs` writes
+  `docs/specs/README.md`.
+- **Consistency check** (`specs.consistency`, default on): `advance <job> build` from `spec` refuses a spec whose
+  criteria don't cite the requirements they show (`1. [R1] …`), whose requirements or Done when checks aren't covered
+  under the new `## Coverage` section, or whose spec changes don't fit `docs/specs/`. `factory.py spec-check <job>`
+  runs it without moving the job. A quick job's script-written spec skips it.
+- **Plan step** (`plan.complex`, default on; `plan.standard`, default off): new agent `planner` and stage `plan`
+  (published as `spec`, `spec · plan`). Complex jobs go spec → plan → critique → build; a REVISE sends the spec to
+  the writer, then the plan back to the planner (`Revise the plan. Reason: critique.md.`). `advance` refuses a
+  plan.md without its five sections or a line per criterion under `## How it is tested`, and a build.md without
+  `## Plan deviations` when there is a plan. `models.planner` (opus). `drive` runs the planner on copilot jobs.
+- **Bug mode**: `type: bug` on a feature or task (or intake's `TYPE: bug`). The builder commits a failing
+  reproduce test first and names it in build.md (`## Reproduce test`); the gate runs it at that commit (must fail)
+  and at the head (must pass), `## Bug: red-green` in checks.md (`bugs.red_green`, `bugs.timeout_minutes`). qa.md
+  says `BUG: verified | partial | failed`; `finish` escalates anything but verified. `factory-status/v1` gains an
+  optional `type` (`bug`). `check` refuses a `type:` other than feature or bug.
+- **Principles**: `docs/principles.md` (`- P-1 <rule>`, at most 15) reaches the spec writer, critic, planner,
+  builder, reviewers and approver; decision.md then needs `## Principles`, and a `P-n broken` line makes `finish`
+  escalate. `principles-check` validates the file; `init --specs` writes a template to fill in with the owner.
+- **Spec critic**: new finding kinds `contradiction` (the spec changes a living requirement without saying so) and
+  `principle`; it reads plan.md when there is one.
+- **`factory.py specs-check [--base <ref>]`**: validates `docs/specs/` and warns when a branch changes a
+  component's files (`paths:` in `docs/project.yaml`) but not its spec. `init --propose-checks` offers it,
+  commented, in checks.sh when `docs/specs/` exists; the gate exports `FACTORY_PLUGIN` to checks.sh.
+- Tests: `tests/test_specs_design.py` (28 tests); the other suites' spec fixtures use the new format, and the
+  complex-tier tests cover the planner (`drive` too).
+
+The plan's open questions were settled with its proposals: specs per component, the plan step on complex jobs only
+by default, the red-green rule blocking (with a switch), principles in `docs/`, and no backfill of existing
+components (their specs grow from jobs).
+
 ## software-factory 0.18.0 — 2026-12-06
 
 A run that can be paused waits for the answer to intake's questions instead of ending (Agent Substrate, homelab-gitops

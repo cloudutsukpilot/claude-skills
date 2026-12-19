@@ -30,10 +30,13 @@ feature (docs/features/NNN-slug.md, status: ready; or epic/<phase>/NNN-slug.md, 
   ▼ ACCEPT: risk + surfaces + TIER → reviewers routed, worktree created
   │ quick:    factory.py writes a short spec.md (intake's criteria, else Done when) → builder; code lens only
   → spec-writer → spec.md                                       (standard and complex)
-  │ complex:  → spec-critic → critique.md ──REVISE→ spec-writer revises once (## Critique) → builder
+  │ [script] consistency check (spec-done): criteria ↔ requirements, Done when, ## Spec changes vs docs/specs/
+  │ complex:  → planner → plan.md → spec-critic → critique.md ──REVISE→ spec-writer revises once (## Critique)
+  │                                                                   → planner revises → builder
   → builder → commits, build.md          ◄────────────────┐
   → [script] push + draft PR                              │
   → gate: .factory/checks.sh, protected paths, conflicts ─FAIL┤
+  │         (a bug job: its reproduce test fails before the fix and passes after)
       │ conflicts with the base → resolve: base merged in, resolver, checks, push → gate again
       │                           (can't resolve with confidence → needs-human, merge undone)
   → qa: each acceptance criterion exercised, qa.md ───────FAIL┤   (skipped with qa.enabled false)
@@ -42,13 +45,15 @@ feature (docs/features/NNN-slug.md, status: ready; or epic/<phase>/NNN-slug.md, 
   → insights: lessons → docs/memory/, one commit, pushed          (skipped with memory.enabled false)
   → approver → RECOMMEND → PR ready, comment → recommended   ┐ waiting for the user,
              → ESCALATE  → PR ready, comment → needs-human   ┘ who merges or sends feedback
-               (a task in epic/: finish first closes it in the branch: status done, checks, a factory comment)
+               (finish first merges the verified spec changes into docs/specs/ in the branch, and closes a task
+               in epic/: status done, checks, a factory comment)
 ```
 
 | Step | Agent (`subagent_type`) | Model | Writes |
 |---|---|---|---|
 | intake | `software-factory:intake` | `models.intake` | `intake.md` |
 | spec | `software-factory:spec-writer` | `models.spec-writer` | `spec.md` |
+| plan (complex tier; standard with `plan.standard`) | `software-factory:planner` | `models.planner` | `plan.md` |
 | critique (complex tier) | `software-factory:spec-critic` | `models.spec-critic` | `critique.md` |
 | build | `software-factory:builder` | `models.builder` | commits + `build.md` |
 | qa | `software-factory:qa` | `models.qa` | `round-N/qa.md` (+ screenshots) |
@@ -73,6 +78,8 @@ output, then the step line:
 | intake | `Decide on this feature.` |
 | spec-writer | `Write the spec.` |
 | spec-writer, after a critique | `Revise the spec. Reason: critique.md.` |
+| planner | `Write the plan.` |
+| planner, after a critique | `Revise the plan. Reason: critique.md.` |
 | spec-critic | `Critique the spec (pass k).` (k = the job's `critique.passes` + 1) |
 | builder, first round | `Build round 1.` |
 | builder, later round | `Build round N+1. Reason: <gate failed / qa failed / review changes> in round-N` (or `Reason: feedback-k.md.`) |
@@ -114,6 +121,11 @@ Set the current repo up (`reference/repo-setup.md`):
    `docs/plans/`. Keep an existing `docs/plans/README.md` as it is.
    Also copy `$PLUGIN/templates/memory/*.md` to `docs/memory/` (a repo that already has the folder keeps it): the
    insights step adds lessons there and intake and the builder read them (`reference/memory-format.md`).
+   Then `factory.py init --specs` writes `docs/specs/README.md` (the living specs' folder, filled by the jobs;
+   `reference/specs-format.md`) and `docs/principles.md` from the template. **Draft the principles with the user**:
+   read AGENTS.md / CLAUDE.md and the ADRs, propose at most 15 rules the repo must never break as `- P-1 <rule>`
+   lines, and keep only the ones they confirm (`factory.py principles-check` validates the file). A file with no
+   `- P-1` line yet means no principles are checked.
    Add `.factory/config.json` only for values that differ from `templates/config.json`, for example
    `escalate_paths` for paths that deploy on merge, or `always_reviewers: ["docs"]`.
 3. Offer `.factory/lenses/<lens>.md` for rules specific to this repo that its AGENTS.md states (admission
@@ -288,12 +300,20 @@ the job and tell the user.
   section 2's *Waiting for an answer*); `REJECT` → `factory.py advance <job> rejected` and tell the user
   why.
 - **spec**: spawn spec-writer (`Write the spec.`, or `Revise the spec. Reason: critique.md.` when the job came
-  back from **critique**), then `factory.py advance <job> build`. It prints `build`, or `critique` for a complex job
-  whose spec the critic hasn't seen yet. After a revision it refuses a spec.md without a `## Critique` line per
-  finding (`- S-1 addressed: …` / `- S-1 not taken: …`): run the spec writer once more with the refusal quoted.
+  back from **critique**), then `factory.py advance <job> build`. It prints `build`, `plan` for a job that gets a
+  planner (complex; standard with `plan.standard`), or `critique` for a complex job whose spec the critic hasn't
+  seen yet. It refuses a spec that fails the consistency check (`spec-done`: a criterion that cites no requirement,
+  a requirement or Done when check not covered under `## Coverage`, a `## Spec changes` block that doesn't fit
+  `docs/specs/`): run the spec writer once more with the refusal quoted, as for any refusal. After a revision it
+  refuses a spec.md without a `## Critique` line per finding (`- S-1 addressed: …` / `- S-1 not taken: …`).
+- **plan**: spawn the planner (`factory.py prompt <job> planner`, then `Write the plan.`, or `Revise the plan.
+  Reason: critique.md.` after a critique, model `models.planner`). Then `factory.py advance <job> build`: it checks
+  plan.md (its five sections, every criterion under `## How it is tested`) and prints `critique` (the critic reviews
+  the spec and the plan together) or `build`.
 - **critique** (complex tier): spawn the spec critic (`factory.py prompt <job> spec-critic`, then `Critique the spec
   (pass k).`, model `models.spec-critic`). Then `factory.py critique-done <job>`: `CRITIQUE: REVISE` → **spec** (the
-  spec writer's one revision round with critique.md), `CRITIQUE: OK` → **build**. After the last pass
+  spec writer's one revision round with critique.md; with a plan, the planner revises plan.md after it),
+  `CRITIQUE: OK` → **build**. After the last pass
   (`tiers.complex.critic_rounds`, default 1) the revised spec goes straight to the build. A `REFUSED:` (no verdict,
   findings not `- S-1 [gap] …`) follows the rule above.
 - **build**: spawn builder (first round, or later with the reason). Then read the first line of
@@ -301,7 +321,8 @@ the job and tell the user.
   build.md doesn't answer every item of `checklist.md` under `## Before you start`, and when the commits it would
   push add a secret: then nothing is pushed, and you spawn the builder again with `Reason: the secret scan refused
   the push; see secret-scan.md.`. A refusal that says gitleaks is not installed goes to the user: they install it
-  or set `gate.secret_scan` to false);
+  or set `gate.secret_scan` to false; refused too when a job with plan.md has no `## Plan deviations` in build.md,
+  and when a bug job's build.md has no `## Reproduce test`: run the builder once more with the refusal quoted);
   `STATUS: BLOCKED` → `factory.py advance <job> needs-human` and quote the `## Blocked` section to the user.
 - **gate**: `factory.py gate <job>`. It runs the checks, then the secret scan (gitleaks on the commits the branch
   adds; a finding fails the gate with a redacted table in `checks.md`, a secret already pushed but gone from the
@@ -310,6 +331,8 @@ the job and tell the user.
   the repo sets `qa.enabled` to false), back to `build` (spawn the builder with `Reason: gate failed in
   round-N`) or to `needs-human`. When the branch conflicts with its base it moves the job to `resolve` instead,
   before any check runs and without using a round (`resolve.enabled` false keeps the plain gate failure).
+  For a bug job (`type: bug`) it also runs the reproduce test at its commit and at the head (`## Bug: red-green` in
+  `checks.md`): passing before the fix, or failing after it, fails the gate (`bugs.red_green` false turns it off).
 - **resolve**: `factory.py` has started `git merge` of the base in the worktree and written
   `resolve-context.md`. Spawn the resolver (`factory.py prompt <job> resolver`, then `Resolve the conflicts with
   origin/<base>.`, model `models.resolver`). Then `factory.py resolve-done <job>`:
@@ -324,8 +347,8 @@ the job and tell the user.
   model `models.qa`). Then `factory.py qa-done <job>`: `round-N/qa.md` with every criterion `[x]` → `review`;
   any `[ ]` → `build` (spawn the builder with `Reason: qa failed in round-N`; it counts against `max_rounds`
   like a gate failure) or `needs-human` when the rounds are used up. A `REFUSED:` (a criterion missing, a
-  line without evidence, a feature sub-task missing or ticked without a passing criterion) follows the rule
-  above: run QA once more with the refusal quoted.
+  line without evidence, a feature sub-task missing or ticked without a passing criterion, a bug job's qa.md
+  without `BUG: verified | partial | failed`) follows the rule above: run QA once more with the refusal quoted.
 - **review**: spawn one reviewer per lens in `reviewers`, **all in one message**, so they run in
   parallel. **Wait for all of them**; never start the builder mid-round. Then `factory.py review-done <job>`:
   → `insights` (every verdict PASS; `approve` when the repo sets `memory.enabled` false), `build` (spawn the
@@ -337,7 +360,10 @@ the job and tell the user.
   `echo "<the refusal>" | factory.py insights-skip <job>` drops the commit and moves the job to `approve`.
 - **approve**: spawn approver, then `factory.py finish <job>`: marks the PR ready, posts the decision on it,
   and moves the job to `recommended` or `needs-human` (it escalates on its own when the change touches
-  `escalate_paths`). For a task in `epic/` it first closes the task in the job's branch and pushes that commit
+  `escalate_paths`, when decision.md's `## Principles` names a broken principle, and for a bug job whose QA didn't
+  say `BUG: verified`). It refuses a decision.md without `## Principles` when the repo has principles. It merges the
+  spec's `## Spec changes` whose criteria QA ticked into `docs/specs/` in the job's branch, one commit, pushed
+  (`warning:` when it couldn't; report it), and names them in the PR comment. For a task in `epic/` it first closes the task in the job's branch and pushes that commit
   (`status: done`, the checks QA verified ticked, a `factory` entry under `## Comments`, EPIC.md's Progress row);
   a `warning:` that it couldn't (a dirty worktree, a refused push) doesn't stop the job: report it.
 - **needs-info / recommended / needs-human**: waiting for the user. Don't move it (a `needs-info` job with

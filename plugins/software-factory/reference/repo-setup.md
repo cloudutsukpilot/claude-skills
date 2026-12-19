@@ -96,6 +96,16 @@ Every key is optional; the plugin's `templates/config.json` holds the defaults.
 | `tiers.quick.reviewers` | `["code"]` | The lenses a quick job may get: code always, and of the surfaces intake flagged only these. `always_reviewers` still apply. |
 | `tiers.complex.critic_rounds` | `1` | Passes of the spec critic on a complex job; each `REVISE` gets one revision of the spec, and the spec after the last revision goes to the build. `0` skips the critic. |
 | `tiers.complex.reviewers` | `[]` | Lenses every complex job gets on top of the routed ones, e.g. `["security"]`. |
+| `specs.enabled` | `true` | Living specs in `specs.dir`: the spec writer lists `## Spec changes`, and `finish` merges the verified ones ([specs-format.md](specs-format.md)). |
+| `specs.dir` | `docs/specs` | Where the living specs are, one `<component>.md` each. |
+| `specs.consistency` | `true` | The consistency check when the spec is accepted (`spec-done`). |
+| `plan.complex` | `true` | A planner step (`plan.md`) on complex jobs, before the spec critic. |
+| `plan.standard` | `false` | A planner step on standard jobs too. |
+| `bugs.red_green` | `true` | For a `type: bug` job, the gate runs the reproduce test at its commit (must fail) and at the head (must pass). Turn it off in a repo with no tests. |
+| `bugs.timeout_minutes` | `15` | Each run of the reproduce test. |
+| `principles.file` | `docs/principles.md` | The repo's numbered rules (`- P-1 …`); none checked until the file has one. |
+| `principles.max_rules` | `15` | `principles-check` refuses more. |
+| `models.planner` | `opus` | The planner's model. |
 | `copilot.models` | `{}` | For jobs whose coding tool is GitHub Copilot CLI: the job's model names (`opus`, `sonnet`) mapped to Copilot model ids, passed as `--model`. Empty keeps Copilot's default model. |
 | `copilot.step_timeout_minutes` | `60` | A copilot step without a recovery timeout (intake, spec, reviewers, insights, approver) is stopped after this and retried. |
 | `recovery.retries` | `3` | Retries of a failed agent step (rate limit, API or connection error, no output file) before the job goes to `needs-human`. |

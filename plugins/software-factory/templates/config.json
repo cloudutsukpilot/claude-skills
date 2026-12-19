@@ -6,6 +6,7 @@
     "intake": "opus",
     "spec-writer": "opus",
     "spec-critic": "opus",
+    "planner": "opus",
     "builder": "opus",
     "qa": "sonnet",
     "resolver": "opus",
@@ -50,6 +51,23 @@
     "default": "standard",
     "quick": { "reviewers": ["code"] },
     "complex": { "critic_rounds": 1, "reviewers": [] }
+  },
+  "specs": {
+    "enabled": true,
+    "dir": "docs/specs",
+    "consistency": true
+  },
+  "plan": {
+    "complex": true,
+    "standard": false
+  },
+  "bugs": {
+    "red_green": true,
+    "timeout_minutes": 15
+  },
+  "principles": {
+    "file": "docs/principles.md",
+    "max_rules": 15
   },
   "copilot": {
     "models": {},

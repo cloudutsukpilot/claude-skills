@@ -342,8 +342,10 @@ class Repos(unittest.TestCase):
                                                      "## Summary\n- ok\n\n## Scope\nThe change.\n")
 
     def stub_spec(self, job, files):
-        (self.folder(job) / "spec.md").write_text(f"# Spec\n\n## Context\nFiles: {files}\n\n## Acceptance criteria\n"
-                                                  "1. `npm test` passes\n")
+        (self.folder(job) / "spec.md").write_text(f"# Spec\n\n## Context\nFiles: {files}\n\n## Requirements\n"
+                                                  "1. The tests pass.\n\n## Acceptance criteria\n"
+                                                  "1. [R1] `npm test` passes\n\n## Coverage\n- D1: criteria 1\n\n"
+                                                  "## Spec changes\nNone.\n")
 
     def stub_builder(self, job, filename, text, answers=""):
         wt = Path(self.job(job)["worktree"])

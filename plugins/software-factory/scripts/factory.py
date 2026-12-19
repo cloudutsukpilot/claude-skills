@@ -14,6 +14,7 @@ Usage:
                                         secrets, services, deploys and network-only steps left out), with package.json,
                                         pyproject.toml, the Makefile, Taskfile and go.mod as hints. Writes checks.sh
                                         when it is missing or still the template, else checks.proposed.sh
+  factory.py init --specs               write docs/specs/README.md and a docs/principles.md to edit, where missing
   factory.py queue                      what /factory run should do: new features and unfinished jobs
   factory.py create <feature> [--issue-key KEY] [--issue-url URL] [--approved-by LOGIN [--approved-at TIME]]
                                         new job for a `ready` feature (number, slug or path); prints the job id.
@@ -35,6 +36,12 @@ Usage:
                                         is --pr, else FACTORY_UPDATE_PR, else the one open PR on factory/NNN-*
   factory.py critique-done <job>        after the spec critic (complex tier): critique.md → spec (one revision round
                                         with it) or build
+  factory.py spec-check <job>           the consistency check `advance <job> build` runs on spec.md, without moving
+  factory.py specs-check [--base REF]   validate docs/specs/ (ids, SHALL statements, scenarios, checks naming files
+                                        that exist); with --base, warn when a component's code changed but its spec
+                                        didn't (components' `paths:` in docs/project.yaml)
+  factory.py principles-check           validate docs/principles.md (P-1, P-2, … in order, at most
+                                        principles.max_rules)
   factory.py qa-done <job>              after the QA agent: round-N/qa.md → review, build or needs-human
   factory.py review-done <job>          after a review round: → insights (memory on), approve, build or needs-human
   factory.py insights-done <job>        after the insights agent: check docs/memory/ (format, budget), push its one
@@ -87,7 +94,23 @@ A task marked ready on portfolio-map's board has no `ready: true`: the board pas
 "Marked ready on the board by @<login> at <time>". `queue` never lists such a task.
 
 <job> is a job id (004-dark-mode) or its number (4). <step> is the agent step of the job's stage: intake,
-spec-writer, spec-critic, builder, qa, resolver, reviewer:<lens>, insights or approver.
+spec-writer, planner, spec-critic, builder, qa, resolver, reviewer:<lens>, insights or approver.
+
+Specs and design (0.19.0; config `specs`, `plan`, `bugs`, `principles`; reference/specs-format.md):
+- Living specs: docs/specs/<component>.md holds what each component does today, one `### R-<component>-NNN <title>`
+  block per requirement (a SHALL statement, `- Scenario:` and `- Check:` lines). A spec.md lists what the job changes
+  under `## Spec changes` (ADDED / MODIFIED / REMOVED blocks, each with `- Criteria:`), and `finish` merges the ones
+  whose criteria QA ticked into docs/specs/ in the job's branch (one commit), so the PR carries them.
+- Consistency (`spec-done`): `advance <job> build` from spec refuses a spec whose criteria don't cite the
+  requirements they show ([R1]), whose requirements or Done when checks aren't covered (`## Coverage`), or whose spec
+  changes don't fit docs/specs/.
+- Plan: a complex job (a standard one with plan.standard) goes spec → plan (the planner's plan.md) → critique →
+  build; a critique that revises the spec sends it back through the planner. build.md then has `## Plan deviations`.
+- Bug mode: a feature or task with `type: bug` (or intake's TYPE: bug) commits a failing reproduce test first and
+  names it in build.md (`## Reproduce test`); the gate runs it at that commit (it must fail) and at the head (it must
+  pass); qa.md says `BUG: verified | partial | failed`, and finish escalates anything but verified.
+- Principles: docs/principles.md (`- P-1 <rule>`) reaches the spec writer, critic, planner, builder, reviewers and
+  approver; decision.md then has `## Principles`, and a `P-n broken` line there makes finish escalate.
 
 Memory (config `memory`, default on): each job's last step before the approver, `insights`, records what it learned in
 docs/memory/ (patterns.md, gotchas.md, co-changes.md) as one commit on the job's branch, so the lesson reaches the base
@@ -164,7 +187,9 @@ TRANSITIONS = {
     "intake": {"spec", "build", "needs-info", "needs-human", "rejected"},
     "needs-info": {"intake", "rejected"},
     # spec → critique for a complex-tier job (the spec critic reviews spec.md before the build).
-    "spec": {"build", "critique", "needs-human", "rejected"},
+    # spec → plan when the job's tier gets a planner (plan.md, 0.19.0): complex, and standard with plan.standard.
+    "spec": {"build", "plan", "critique", "needs-human", "rejected"},
+    "plan": {"build", "critique", "needs-human", "rejected"},
     "critique": {"spec", "build", "needs-human", "rejected"},
     "build": {"gate", "needs-human", "rejected"},
     "gate": {"qa", "review", "build", "resolve", "needs-human", "rejected"},
@@ -184,7 +209,8 @@ NON_INTERACTIVE = os.environ.get("FACTORY_NON_INTERACTIVE") == "1"
 REQUIRED_SECTIONS = ("What", "Why", "Done when")
 WAITING = {"needs-info", "recommended", "needs-human"}
 # The agent step each stage runs; recovery (retry, timeout) applies to these. A review has one step per lens.
-STEPS = {"intake": "intake", "spec": "spec-writer", "critique": "spec-critic", "build": "builder", "qa": "qa",
+STEPS = {"intake": "intake", "spec": "spec-writer", "plan": "planner", "critique": "spec-critic", "build": "builder",
+         "qa": "qa",
          "resolve": "resolver", "review": "reviewer", "insights": "insights", "approve": "approver"}
 # Steps with a timeout, and the recovery key that holds it in minutes.
 TIMEOUTS = {"builder": "build_timeout_minutes", "qa": "qa_timeout_minutes", "resolver": "resolve_timeout_minutes"}
@@ -203,10 +229,11 @@ STATUS_CONTEXT = "factory"
 # Internal stage -> published stage; the others are published as they are.
 # insights is published as review: it ends the review round, and readers of factory-status/v1 need no new stage.
 # critique is published as spec: the spec isn't settled until the critic's revision round is done.
-PUBLIC_STAGE = {"approve": "approver", "insights": "review", "critique": "spec", "recommended": "done",
+# plan is published as spec too: the design is part of settling what to build (0.19.0).
+PUBLIC_STAGE = {"approve": "approver", "insights": "review", "critique": "spec", "plan": "spec", "recommended": "done",
                 "merged": "done", "closed": "rejected"}
 # Internal stages that share a published stage, named in the description (`spec · critique`).
-SUB_STAGE = ("insights", "critique")
+SUB_STAGE = ("insights", "critique", "plan")
 CURRENT = None  # the last job read, so a crash can be published on its PR
 
 # A tracker issue the job works (portfolio-map's Jira mirror): a Jira key such as PMAP-12. With one, the branch is
@@ -470,7 +497,8 @@ def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
     """The factory-status/v1 JSON for a job. Optional, additive fields (0.10.0): `issue_key` when the job works a
     tracker issue, and `subtasks_done` / `subtasks_total` (1-based indices into the feature's sub-tasks that the
     newest qa.md ticks) once QA has reported them; `tier` (0.12.0) once intake has decided it; `approval`
-    (0.16.0, `{"by", "at"}`) when the owner marked it ready on portfolio-map's board."""
+    (0.16.0, `{"by", "at"}`) when the owner marked it ready on portfolio-map's board; `type` (0.19.0, `bug` only) for a
+    bug job and `spec_changes` (0.19.0, the requirement ids merged into docs/specs/) once finish merged them."""
     stage = data["stage"]
     # While building, the round shown is the one being built; the gate counts it when it runs.
     rnd = data.get("round", 0) + (1 if stage == "build" else 0)
@@ -489,6 +517,10 @@ def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
         payload["tier"] = data["tier"]
     if approval_line(data.get("approval")):
         payload["approval"] = {"by": data["approval"]["by"], "at": data["approval"].get("at")}
+    if data.get("type") == "bug":
+        payload["type"] = "bug"
+    if (data.get("spec_changes") or {}).get("applied"):
+        payload["spec_changes"] = data["spec_changes"]["applied"]
     if feature_subs and feature_subs.get("done") is not None:
         payload["subtasks_done"] = feature_subs["done"]
         payload["subtasks_total"] = feature_subs["total"]
@@ -1035,6 +1067,13 @@ def propose_checks(root, today=None):
                 lines += [f"# From {s}", c]
                 n_active += 1
         lines.append("")
+    if (Path(root) / "docs" / "specs").is_dir():
+        lines += ["# The living specs (docs/specs/, 0.19.0): ids, statements, scenarios and checks; a warning when the",
+                  "# branch changes a component's code but not its spec. Uncomment to run it in the gate (which sets",
+                  "# FACTORY_PLUGIN; elsewhere, set it to the software-factory plugin's folder):",
+                  '# python3 "$FACTORY_PLUGIN/scripts/factory.py" specs-check '
+                  '--base "${FACTORY_BASE:-origin/main}"', ""]
+        n_commented += 1
     if not n_active:
         lines += ["echo \".factory/checks.sh has no active checks yet: uncomment or add this repo's lint, test and "
                   "build commands.\" >&2", "exit 1", ""]
@@ -1046,10 +1085,14 @@ def propose_checks(root, today=None):
 
 
 def cmd_init(*opts):
-    """init --propose-checks [--print]: a checks.sh proposed from the repo's CI (SKILL.md, /factory init)."""
+    """init --propose-checks [--print]: a checks.sh proposed from the repo's CI (SKILL.md, /factory init).
+    init --specs: docs/specs/README.md and docs/principles.md from the templates, where missing (0.19.0)."""
     opts = list(opts)
+    if opts == ["--specs"]:
+        cmd_init_specs()
+        return
     if "--propose-checks" not in opts or any(o not in ("--propose-checks", "--print") for o in opts):
-        raise Refused("usage: factory.py init --propose-checks [--print]")
+        raise Refused("usage: factory.py init --propose-checks [--print] | init --specs")
     text, (n_active, n_commented, n_skipped) = propose_checks(REPO)
     if "--print" in opts:
         print(text)
@@ -1549,6 +1592,7 @@ def cmd_create(feature, *opts):
         "issue_subtasks": issue["subtasks"] if issue else [],
         "agent": agent, "agent_source": agent_source,
         "tier_hint": tier_hint(meta), "tier": None, "tier_source": None, "tier_reason": None,
+        "component": meta.get("component") or None, "type": job_type(meta),
         "references": list(refs or []), "images": feature_images(f["id"], text, f["path"], tree)[0],
         "approval": approval or {"source": "file"},
         "port": 5100 + 10 * (num % 100), "stage": "intake", "round": 0, "round_start": 0,
@@ -1608,6 +1652,21 @@ def route(data, cfg):
     data["reviewers"] = reviewers
 
 
+def to_critique(job, data, cfg, d, crit):
+    """Send a complex job to the spec critic while it has passes left; True when it moved."""
+    rounds = int(tier_cfg(cfg)["complex"]["critic_rounds"])
+    if data.get("tier") == "complex" and crit.get("passes", 0) < rounds:
+        if (d / "critique.md").exists():  # the newest critique is always critique.md; older ones are numbered
+            (d / "critique.md").rename(d / f"critique-{crit['passes']}.md")
+        data["critique"] = crit
+        move(data, "critique", f"critique {crit['passes'] + 1}/{rounds}")
+        print(f"{job}: critique (pass {crit['passes'] + 1} of {rounds}: start the spec critic)")
+        return True
+    if crit:
+        data["critique"] = crit
+    return False
+
+
 def cmd_advance(job, stage):
     job = resolve(job)
     data, cfg = read_job(job), load_config()
@@ -1638,8 +1697,12 @@ def cmd_advance(job, stage):
                 tier, reason = "standard", (f"{reason}; " if reason else "") + \
                     "quick needs acceptance criteria, and neither intake.md nor the feature's Done when has any"
             data.update(tier=tier, tier_source=source, tier_reason=reason)
+            if h.get("TYPE", "").lower() in ("bug", "feature"):
+                data["type"] = h["TYPE"].lower()
             if tier == "complex":
                 data["critique"] = {"passes": 0, "revisions": 0, "open": [], "verdicts": []}
+            if plan_wanted(tier, cfg):
+                data["plan"] = {"wanted": True, "stale": True, "passes": 0}
             route(data, cfg)
             setup_worktree(data)
             if tier == "quick":
@@ -1667,17 +1730,35 @@ def cmd_advance(job, stage):
             if missing:
                 raise Refused("spec.md has no `## Critique` line for finding(s) " + ", ".join(missing)
                               + " of critique.md: `- S-1 addressed: …` or `- S-1 not taken: <why>`")
-            crit["open"] = []
-        rounds = int(tier_cfg(cfg)["complex"]["critic_rounds"])
-        if data.get("tier") == "complex" and crit.get("passes", 0) < rounds:
-            if (d / "critique.md").exists():  # the newest critique is always critique.md; older ones are numbered
-                (d / "critique.md").rename(d / f"critique-{crit['passes']}.md")
-            data["critique"] = crit
-            move(data, "critique", f"critique {crit['passes'] + 1}/{rounds}")
-            print(f"{job}: critique (pass {crit['passes'] + 1} of {rounds}: start the spec critic)")
-            return
+        if specs_cfg(cfg)["consistency"]:
+            feature = (d / "feature.md").read_text() if (d / "feature.md").exists() else ""
+            problems = spec_done_problems((d / "spec.md").read_text(), feature, cfg, data.get("worktree"))
+            if problems:
+                raise Refused("spec.md fails the consistency check (spec-done); fix it and advance again: "
+                              + "; ".join(problems))
         if crit:
-            data["critique"] = crit
+            crit["open"] = []
+        plan = data.get("plan") or {}
+        if plan.get("wanted") and plan.get("stale", True):
+            if crit:
+                data["critique"] = crit
+            revise = plan.get("passes", 0) > 0
+            move(data, "plan", "revise the plan" if revise else "plan")
+            print(f"{job}: plan ({'revise the plan with critique.md' if revise else 'start the planner'})")
+            return
+        if to_critique(job, data, cfg, d, crit):
+            return
+    elif cur == "plan" and stage == "build":
+        if not (d / "plan.md").exists():
+            raise Refused("plan.md is missing")
+        problems = plan_problems((d / "plan.md").read_text(), (d / "spec.md").read_text())
+        if problems:
+            raise Refused("plan.md: " + "; ".join(problems))
+        plan = {"wanted": True, "passes": 0, **(data.get("plan") or {})}
+        plan.update(stale=False, passes=plan["passes"] + 1)
+        data["plan"] = plan
+        if to_critique(job, data, cfg, d, data.get("critique") or {}):
+            return
     elif cur == "build":
         status = first_line(d / "build.md")
         if stage == "gate" and status != "STATUS: READY":
@@ -1689,6 +1770,13 @@ def cmd_advance(job, stage):
             if missing:
                 raise Refused("build.md has no `## Before you start` line for checklist item(s) "
                               + ", ".join(missing) + " (checklist.md): say for each whether it applied")
+            build_text = (d / "build.md").read_text()
+            if (d / "plan.md").exists() and body_section(build_text, "Plan deviations") is None:
+                raise Refused("build.md has no `## Plan deviations` (`None.`, or one line per change from plan.md "
+                              "with its reason)")
+            if data.get("type") == "bug" and not all(reproduce_test(build_text)):
+                raise Refused("build.md has no `## Reproduce test` with `- Command: <command>` and `- Commit: <sha>` "
+                              "(a bug job commits its failing test first)")
             dirty = sh("git", "status", "--porcelain", cwd=data["worktree"])
             if dirty:
                 raise Refused(f"the worktree has uncommitted changes:\n{dirty}")
@@ -1780,7 +1868,7 @@ def run_checks(data, out_dir, label="checks"):
     changed = changed_files(data)
     changed_list = out_dir / ("changed.txt" if label == "checks" else f"{label}-changed.txt")
     changed_list.write_text("\n".join(changed) + "\n")
-    env = {**os.environ, "FACTORY_CHANGED": str(changed_list), "FACTORY_REPO": str(REPO),
+    env = {**os.environ, "FACTORY_CHANGED": str(changed_list), "FACTORY_REPO": str(REPO), "FACTORY_PLUGIN": str(PLUGIN),
            "FACTORY_BASE": f"origin/{data['base']}"}
     problems = []
     try:
@@ -1995,6 +2083,11 @@ def cmd_gate(job):
                         f"Merge origin/{data['base']} into the branch and resolve.")
     check_problems, changed, tail = run_checks(data, rd)
     problems += check_problems
+    bug_report = ""
+    if data.get("type") == "bug" and bugs_cfg(cfg)["red_green"]:
+        # Bug mode (0.19.0): the reproduce test fails before the fix and passes after it.
+        bug_problems, bug_report = red_green(data, cfg, rd)
+        problems += bug_problems
     # The secret scan, after the repo's checks: gitleaks on the commits the branch adds (README, "Secret scan").
     scan_state, findings, scan_note = secret_scan(data, cfg, rd, f"origin/{data['base']}")
     at_tip = [f for f in findings if f["at_tip"]]
@@ -2021,6 +2114,7 @@ def cmd_gate(job):
     (rd / "checks.md").write_text(
         f"GATE: {verdict}\n\n## Summary\n" + ("\n".join(f"- {p}" for p in problems) or "- All checks passed")
         + f"\n\n## Changed files\n" + ("\n".join(f"- {c}" for c in changed) or "- none")
+        + ("\n\n" + bug_report.rstrip("\n") if bug_report else "")
         + "\n\n" + secret_report(scan_state, findings, scan_note)
         + ("\n## Secret allowlist changed by this job\n" + "\n".join(f"- {a}" for a in allow)
            + "\n\nThe security reviewer checks it and the approver escalates it to the owner.\n" if allow else "")
@@ -2209,6 +2303,12 @@ def cmd_qa_done(job):
     problems = qa_problems(text, (d / "spec.md").read_text() if (d / "spec.md").exists() else "", subs)
     if problems:
         raise Refused(f"round-{n}/qa.md: " + "; ".join(problems))
+    if data.get("type") == "bug":
+        bug = bug_verdict(text)
+        if bug not in BUG_VERDICTS:
+            raise Refused(f"round-{n}/qa.md: a bug job's qa.md has a `BUG: verified|partial|failed` line under its "
+                          "verdict")
+        data["bug"] = bug
     qa = parse_qa(text)
     if subs:
         data["subtasks_done"] = subtasks_done(text, len(subs))
@@ -2286,12 +2386,28 @@ def cmd_finish(job):
         text = ("ESCALATE\n\n> The approver recommended this, but the job changed the secret scan's allowlist "
                 "itself, which the owner always decides: " + "; ".join(allow) + "\n" + text.split("\n", 1)[1])
         decision.write_text(text)
+    if base_has_principles(data, cfg) and body_section(text, "Principles") is None:
+        raise Refused(f"decision.md has no `## Principles` section ({principles_cfg(cfg)['file']} exists: `None "
+                      "broken.`, or one line per principle a finding says the change breaks: `- P-2 broken: …`)")
+    broken = broken_principles(text)
+    if verdict == "RECOMMEND" and broken:
+        verdict = "ESCALATE"
+        text = ("ESCALATE\n\n> The approver recommended this, but it names principle(s) the change breaks, which "
+                "the owner always decides: " + "; ".join(broken) + "\n" + text.split("\n", 1)[1])
+        decision.write_text(text)
+    if verdict == "RECOMMEND" and data.get("type") == "bug" and data.get("bug") not in (None, "verified"):
+        verdict = "ESCALATE"
+        text = (f"ESCALATE\n\n> The approver recommended this, but QA says BUG: {data['bug']}: the fix is not "
+                "verified\n" + text.split("\n", 1)[1])
+        decision.write_text(text)
     wt = data["worktree"]
+    merge_specs(data, cfg)
     if task_comment(data, cfg, "recommended" if verdict == "RECOMMEND" else "needs-human", text, close=True):
         print(f"{job}: closed {data['feature_path']} in the branch (status done, factory comment)", file=sys.stderr)
     sh("gh", "pr", "ready", str(data["pr"]), cwd=wt, check=False)
     sh("gh", "pr", "comment", str(data["pr"]), "--body-file", "-", cwd=wt,
        input=f"**Software factory: {verdict}** (round {data['round']})\n\n" + text.split("\n", 1)[1].strip()
+       + spec_lines(data, cfg)
        + "\n\nThe factory never merges. Merge this PR to accept it, or send feedback with `/factory feedback`.")
     move(data, "recommended" if verdict == "RECOMMEND" else "needs-human")
     print(f"{job}: {verdict} → {data['stage']} PR #{data['pr']}")
@@ -2658,13 +2774,28 @@ def prompt_text(job, role):
             f"Worktree: {data['worktree']}. Branch: {data['branch']}. Base: origin/{data['base']}.")
     if role in ("builder", "ui", "qa", "resolver"):
         line += f" Port: {data['port'] + {'builder': 0, 'ui': 2, 'qa': 4, 'resolver': 6}[role]}."
-    if role not in ("intake", "spec-writer", "spec-critic"):
+    if role not in ("intake", "spec-writer", "spec-critic", "planner"):
         line += f" Round: {data['round'] + (1 if role == 'builder' else 0)}."
     if role == "intake" and data.get("tier_hint"):
         line += f" Complexity hint: {data['tier_hint']}."
     if data.get("tier") and role != "intake":
         line += f" Tier: {data['tier']}."
-    if role in ("intake", "spec-writer", "spec-critic", "builder"):
+    if data.get("type") == "bug":
+        line += " Type: bug."
+    cfg = load_config()
+    if specs_cfg(cfg)["enabled"] and role in ("spec-writer", "spec-critic", "planner", "builder"):
+        folder = specs_cfg(cfg)["dir"]
+        comp = data.get("component")
+        have = comp and (Path(data["worktree"]) / folder / f"{comp}.md").exists()
+        line += (f" Specs: {folder}/ in the worktree" + (f", component {comp} ({folder}/{comp}.md"
+                 + ("" if have else ", not written yet") + ")" if comp else "") + ".")
+    if role in ("spec-writer", "spec-critic", "planner", "builder", "reviewer", "ui", "approver") and \
+            principles_file(data["worktree"] if Path(data["worktree"]).exists() else REPO, cfg):
+        line += f" Principles: {principles_cfg(cfg)['file']}."
+    if role in ("spec-critic", "builder", "qa", "reviewer", "ui", "approver") and \
+            (jobs_dir() / job / "plan.md").exists():
+        line += " Plan: plan.md."
+    if role in ("intake", "spec-writer", "spec-critic", "planner", "builder"):
         if data.get("references"):
             line += f" References: {prompt_list(data['references'])}."
         if data.get("images"):
@@ -2702,6 +2833,640 @@ def prompt_text(job, role):
             block = ("Feature sub-tasks (from feature.md, in this order; report each under `## Feature sub-tasks` "
                      "in qa.md):\n" + "\n".join(f"{i}. {t}" for i, t in enumerate(subs, start=1)))
     return line + (f"\n\n{block}" if block else "")
+
+
+# ---------------------------------------------------------------- specs and design (0.19.0, plan phase 18)
+# Ideas from OpenSpec and Spec Kit, in the factory's own formats (docs/plans/software-factory-specs.md):
+# - living specs: docs/specs/<component>.md, one `### R-<component>-NNN <title>` block per requirement. A spec.md says
+#   what it changes under `## Spec changes`; `finish` merges the changes whose criteria QA ticked, in the job's branch;
+# - a consistency check (`spec-done`) when the spec is accepted: criteria cite requirements, every requirement and
+#   every Done when check is covered, the spec changes are valid;
+# - a plan step (agent planner, plan.md) on complex jobs (standard too with `plan.standard`), before the critic;
+# - bug mode (`type: bug`): a failing reproduce test first, the gate's red-green rule, QA's BUG: line;
+# - principles (docs/principles.md): numbered rules P-1 … the critic, reviewers and approver check;
+# - `factory.py specs-check`: the living specs' format, and a warning for code changed without its spec.
+
+SPECS_DEFAULTS = {"enabled": True, "dir": "docs/specs", "consistency": True}
+PLAN_DEFAULTS = {"complex": True, "standard": False}
+BUGS_DEFAULTS = {"red_green": True, "timeout_minutes": 15}
+PRINCIPLES_DEFAULTS = {"file": "docs/principles.md", "max_rules": 15}
+SPEC_ID = re.compile(r"^R-(?P<comp>[a-z0-9][a-z0-9._-]*?)-(?P<num>\d{3,})$")
+SPEC_HEAD = re.compile(r"^###\s+(\S+)\s*(.*?)\s*$")
+CHANGE_HEAD = re.compile(r"^###\s+(ADDED|MODIFIED|REMOVED)\s+(\S+)\s*(.*?)\s*$")
+CHANGE_OPS = ("ADDED", "MODIFIED", "REMOVED")
+REQ_TAGS = re.compile(r"\[\s*(R\d+(?:\s*,\s*R\d+)*)\s*\]")
+COVERAGE_LINE = re.compile(r"^\s*[-*]\s+(D|R)(\d+)\s*:\s*(.*?)\s*$")
+META_PREFIX = re.compile(r"^\s*-\s+(Scenario|Check|Criteria|Reason|Source|Modified|Removed)\s*:\s*(.*?)\s*$", re.I)
+PLAN_SECTIONS = ("Approach", "Files to change", "Data and contracts", "Risks and rollback", "How it is tested")
+BUG_VERDICTS = ("verified", "partial", "failed")
+PRINCIPLE_LINE = re.compile(r"^\s*-\s+P-(\d+)\s*:?\s+(\S.*)$")
+PATHLIKE = re.compile(r"^[\w.*/-]+\.(py|ts|tsx|js|jsx|mjs|cjs|go|rs|java|kt|rb|sh|ya?ml|json|toml|md|tf|cs|php)$|/")
+
+
+def specs_cfg(cfg):
+    return {**SPECS_DEFAULTS, **((cfg or {}).get("specs") or {})}
+
+
+def plan_cfg(cfg):
+    return {**PLAN_DEFAULTS, **((cfg or {}).get("plan") or {})}
+
+
+def bugs_cfg(cfg):
+    return {**BUGS_DEFAULTS, **((cfg or {}).get("bugs") or {})}
+
+
+def principles_cfg(cfg):
+    return {**PRINCIPLES_DEFAULTS, **((cfg or {}).get("principles") or {})}
+
+
+def plan_wanted(tier, cfg):
+    """Whether a job of this tier gets a planner step (plan.md): complex by default, standard with plan.standard."""
+    pc = plan_cfg(cfg)
+    return bool((tier == "complex" and pc["complex"]) or (tier == "standard" and pc["standard"]))
+
+
+def job_type(meta):
+    """`bug` when the feature or task says `type: bug`, else `feature`."""
+    return "bug" if str((meta or {}).get("type") or "").strip().lower() == "bug" else "feature"
+
+
+def type_problems(meta):
+    if "type" in meta and str(meta["type"]).strip().lower() not in ("feature", "bug"):
+        return [f"frontmatter: type '{meta['type']}' is not feature or bug"]
+    return []
+
+
+def spec_id_parts(rid):
+    m = SPEC_ID.match(rid or "")
+    return (m.group("comp"), int(m.group("num"))) if m else (None, None)
+
+
+def blocks(text, head_re):
+    """`### ` blocks of Markdown text: [(heading match, [body lines])], each ending at the next `###` or `##`."""
+    out, cur, fence = [], None, False
+    for line in (text or "").splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        if not fence and re.match(r"^#{2,3}\s", line):
+            m = head_re.match(line) if line.startswith("### ") else None
+            cur = (m, []) if m else None
+            if cur:
+                out.append(cur)
+            continue
+        if cur is not None:
+            cur[1].append(line)
+    return [(m, body) for m, body in out]
+
+
+def statement_lines(body):
+    """The requirement's statement: its body without the Scenario / Check / Criteria / … lines and blank ends."""
+    lines = [ln for ln in body if not META_PREFIX.match(ln)]
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return lines
+
+
+def meta_values(body, key):
+    return [m.group(2) for ln in body if (m := META_PREFIX.match(ln)) and m.group(1).lower() == key.lower()]
+
+
+def requirement_problems(rid, body, where):
+    """What a requirement (in a spec file or an ADDED / MODIFIED change) lacks: a SHALL statement, a scenario, a
+    check."""
+    problems = []
+    if not any(re.search(r"\bSHALL\b", ln) for ln in statement_lines(body)):
+        problems.append(f"{where}: {rid} has no statement with SHALL (`The <thing> SHALL <behaviour>.`)")
+    if not meta_values(body, "Scenario"):
+        problems.append(f"{where}: {rid} has no `- Scenario: given …, when …, then …` line")
+    if not meta_values(body, "Check"):
+        problems.append(f"{where}: {rid} has no `- Check: <a test or a command>` line")
+    return problems
+
+
+def parse_spec_file(text, component=None, where="spec file"):
+    """A living spec file as ({id: {title, body, removed}}, [ids in order], problems)."""
+    reqs, order, problems = {}, [], []
+    for m, body in blocks(text, SPEC_HEAD):
+        rid, title = m.group(1), m.group(2)
+        comp, _ = spec_id_parts(rid)
+        if comp is None:
+            problems.append(f"{where}: `### {rid}` is not a requirement id (R-<component>-NNN)")
+            continue
+        if component and comp != component:
+            problems.append(f"{where}: {rid} belongs to component {comp}, not {component}")
+        if rid in reqs:
+            problems.append(f"{where}: {rid} is there twice (ids are never reused)")
+            continue
+        removed = bool(meta_values(body, "Removed"))
+        if not title:
+            problems.append(f"{where}: {rid} has no title after its id")
+        if not removed:
+            problems += requirement_problems(rid, body, where)
+        reqs[rid] = {"title": title, "body": body, "removed": removed}
+        order.append(rid)
+    return reqs, order, problems
+
+
+def specs_root(root, cfg):
+    return Path(root) / specs_cfg(cfg)["dir"]
+
+
+def living_specs(root, cfg):
+    """Every requirement in <root>/docs/specs/*.md: ({id: {…, file}}, problems)."""
+    out, problems = {}, []
+    folder = specs_root(root, cfg)
+    if not folder.is_dir():
+        return out, problems
+    for f in sorted(folder.glob("*.md")):
+        if f.name.lower() == "readme.md":
+            continue
+        reqs, _, errs = parse_spec_file(f.read_text(), f.stem, where=f"{specs_cfg(cfg)['dir']}/{f.name}")
+        problems += errs
+        for rid, r in reqs.items():
+            if rid in out:
+                problems.append(f"{rid} is in {out[rid]['file']} and {f.name}")
+            out[rid] = {**r, "file": f.name}
+    return out, problems
+
+
+def parse_spec_changes(spec_text):
+    """spec.md's `## Spec changes` as (changes, section present, problems); changes are
+    {op, id, title, body, criteria, reason}. A section that says only `None.` has no changes."""
+    section = body_section(spec_text or "", "Spec changes")
+    if section is None:
+        return [], False, []
+    changes, problems, seen = [], [], set()
+    for m, body in blocks("## Spec changes\n" + section, CHANGE_HEAD):
+        op, rid, title = m.group(1), m.group(2), m.group(3)
+        if spec_id_parts(rid)[0] is None:
+            problems.append(f"## Spec changes: `### {op} {rid}`: {rid} is not a requirement id (R-<component>-NNN)")
+            continue
+        if rid in seen:
+            problems.append(f"## Spec changes: {rid} is changed twice")
+        seen.add(rid)
+        crit = []
+        for v in meta_values(body, "Criteria"):
+            crit += [int(n) for n in re.findall(r"\d+", v)]
+        reason = " ".join(meta_values(body, "Reason")).strip()
+        body = [ln for ln in body if not (META_PREFIX.match(ln) and META_PREFIX.match(ln).group(1).lower()
+                                          in ("criteria", "reason", "source", "modified", "removed"))]
+        changes.append({"op": op, "id": rid, "title": title, "body": body, "criteria": crit, "reason": reason})
+    leftover = [ln for ln in section.splitlines() if ln.strip() and not ln.startswith("###")
+                and not changes and not re.match(r"^\s*(?:[-*]\s+)?None\.?\s*$", ln, re.I)]
+    if not changes and leftover:
+        problems.append("## Spec changes has no `### ADDED|MODIFIED|REMOVED R-<component>-NNN <title>` block; "
+                        "write `None.` when the job changes no requirement")
+    for c in changes:
+        if c["op"] in ("ADDED", "MODIFIED"):
+            if not c["title"] and c["op"] == "ADDED":
+                problems.append(f"## Spec changes: ADDED {c['id']} has no title")
+            problems += requirement_problems(c["id"], c["body"], "## Spec changes")
+            if not c["criteria"]:
+                problems.append(f"## Spec changes: {c['op']} {c['id']} has no `- Criteria: <numbers>` line "
+                                "(the acceptance criteria that show it)")
+        elif not c["reason"]:
+            problems.append(f"## Spec changes: REMOVED {c['id']} has no `- Reason: <why>` line")
+    return changes, True, problems
+
+
+def coverage(spec_text):
+    """spec.md's `## Coverage`: ({D index: [criteria] or 'out of scope'}, {R index: why}, problems)."""
+    d_cov, r_cov, problems = {}, {}, []
+    for line in (body_section(spec_text or "", "Coverage") or "").splitlines():
+        if not line.strip():
+            continue
+        m = COVERAGE_LINE.match(line)
+        if not m:
+            if line.strip().lower().rstrip(".") not in ("none", "- none"):
+                problems.append(f"## Coverage: `{line.strip()[:80]}` is not `- D1: criteria 1, 3`, "
+                                "`- D2: out of scope: <why>` or `- R4: no criterion: <why>`")
+            continue
+        kind, n, rest = m.group(1), int(m.group(2)), m.group(3)
+        if kind == "D":
+            if re.match(r"^out of scope\b", rest, re.I):
+                if not re.sub(r"^out of scope\s*:?\s*", "", rest, flags=re.I):
+                    problems.append(f"## Coverage: D{n} is out of scope without a reason")
+                d_cov[n] = "out of scope"
+            else:
+                nums = [int(x) for x in re.findall(r"\d+", rest)] if re.match(r"^criteri", rest, re.I) else []
+                if not nums:
+                    problems.append(f"## Coverage: D{n} names no criteria (`- D{n}: criteria 1, 3`)")
+                d_cov[n] = nums
+        else:
+            if not re.match(r"^no criterion\s*:\s*\S", rest, re.I):
+                problems.append(f"## Coverage: R{n} must say `no criterion: <why>`")
+            r_cov[n] = rest
+    return d_cov, r_cov, problems
+
+
+def spec_done_problems(spec_text, feature_text, cfg, root=None):
+    """Why a spec.md can't go to the build (`spec-done`): every acceptance criterion cites the requirements it shows
+    ([R1]); every requirement is cited or listed under `## Coverage` as `no criterion: <why>`; every Done when check
+    (or `subtasks:` item) of the feature is covered (`- D1: criteria 1, 3` or `out of scope: <why>`); and, with
+    living specs on, `## Spec changes` is there and valid against docs/specs/ in `root`."""
+    problems = []
+    crits = numbered(spec_text or "", "Acceptance criteria")
+    reqs = numbered(spec_text or "", "Requirements")
+    if not crits:
+        problems.append("spec.md has no numbered `## Acceptance criteria`")
+    if not reqs:
+        problems.append("spec.md has no numbered `## Requirements`")
+    cited = set()
+    for i, c in enumerate(crits, start=1):
+        tags = [int(t) for group in REQ_TAGS.findall(c) for t in re.findall(r"\d+", group)]
+        if not tags:
+            problems.append(f"criterion {i} cites no requirement: add the ones it shows, like [R1] or [R1, R3]")
+        for t in tags:
+            if not 1 <= t <= len(reqs):
+                problems.append(f"criterion {i} cites R{t}, which ## Requirements doesn't have")
+            cited.add(t)
+    d_cov, r_cov, cov_problems = coverage(spec_text)
+    problems += cov_problems
+    for j in range(1, len(reqs) + 1):
+        if j not in cited and j not in r_cov:
+            problems.append(f"requirement {j} has no criterion: cite it from one ([R{j}]) or add "
+                            f"`- R{j}: no criterion: <why>` under ## Coverage")
+    for n in r_cov:
+        if not 1 <= n <= len(reqs):
+            problems.append(f"## Coverage names R{n}, which ## Requirements doesn't have")
+    subs = feature_subtasks(feature_text or "")
+    for n in range(1, len(subs) + 1):
+        if n not in d_cov:
+            problems.append(f"Done when check {n} ({subs[n - 1][:60]}) isn't covered: add `- D{n}: criteria …` or "
+                            f"`- D{n}: out of scope: <why>` under ## Coverage")
+        elif d_cov[n] != "out of scope":
+            for c in d_cov[n]:
+                if not 1 <= c <= len(crits):
+                    problems.append(f"## Coverage: D{n} names criterion {c}, which spec.md doesn't have")
+    for n in d_cov:
+        if not 1 <= n <= len(subs):
+            problems.append(f"## Coverage names D{n}, but the feature has {len(subs)} Done when check(s)")
+    sc = specs_cfg(cfg)
+    if sc["enabled"]:
+        changes, present, errs = parse_spec_changes(spec_text)
+        if not present:
+            problems.append("spec.md has no `## Spec changes` (the requirements this job adds, modifies or removes "
+                            "in docs/specs/, or `None.`)")
+        problems += errs
+        existing, _ = living_specs(root, cfg) if root else ({}, [])
+        for c in changes:
+            have = existing.get(c["id"])
+            if c["op"] == "ADDED" and have:
+                problems.append(f"## Spec changes: ADDED {c['id']}, but {sc['dir']}/{have['file']} has it: use "
+                                "MODIFIED, or the next free number")
+            if c["op"] in ("MODIFIED", "REMOVED") and (not have or have["removed"]):
+                problems.append(f"## Spec changes: {c['op']} {c['id']}, but {sc['dir']}/ has no live requirement "
+                                "with that id")
+            for n in c["criteria"]:
+                if not 1 <= n <= len(crits):
+                    problems.append(f"## Spec changes: {c['id']} names criterion {n}, which spec.md doesn't have")
+    return problems
+
+
+def plan_problems(plan_text, spec_text):
+    """Why a plan.md can't go on: its five sections, and every acceptance criterion under How it is tested."""
+    problems = []
+    found = {k.lower(): v for k, v in sections(plan_text or "").items()}
+    for name in PLAN_SECTIONS:
+        if not (found.get(name.lower()) or "").strip():
+            problems.append(f"plan.md has no `## {name}` section, or it is empty")
+    tested = found.get("how it is tested") or ""
+    named = set()
+    for ref in CRITERIA_REF.findall(tested):
+        named |= {int(n) for n in re.findall(r"\d+", ref)}
+    total = len(numbered(spec_text or "", "Acceptance criteria"))
+    missing = [n for n in range(1, total + 1) if n not in named]
+    if missing:
+        problems.append("plan.md's `## How it is tested` doesn't map criteria " + ", ".join(map(str, missing))
+                        + " (`- Criterion 1: <test or check>`)")
+    return problems
+
+
+def parse_principles(text, max_rules=15):
+    """docs/principles.md: ([(n, rule)], problems). Rules are `- P-1 <rule>` lines, numbered from 1 in order."""
+    rules, problems = [], []
+    for line in (text or "").splitlines():
+        m = PRINCIPLE_LINE.match(line)
+        if m:
+            rules.append((int(m.group(1)), m.group(2).strip()))
+    nums = [n for n, _ in rules]
+    if nums != list(range(1, len(nums) + 1)):
+        problems.append(f"principles are numbered {', '.join(f'P-{n}' for n in nums) or 'nothing'}; number them "
+                        "P-1, P-2, … in order")
+    if len(rules) > max_rules:
+        problems.append(f"{len(rules)} principles; keep at most {max_rules} (the lessons go to docs/memory/)")
+    return rules, problems
+
+
+def principles_file(root, cfg):
+    """The principles file when it holds at least one rule (a template not filled in yet counts as none)."""
+    p = Path(root) / principles_cfg(cfg)["file"]
+    return p if p.is_file() and parse_principles(p.read_text())[0] else None
+
+
+def base_has_principles(data, cfg):
+    """Whether the base branch's principles file has a rule: a job's own branch can't switch the check off."""
+    text = base_file(data["worktree"], data["base"], principles_cfg(cfg)["file"])
+    return bool(text and parse_principles(text)[0])
+
+
+def broken_principles(decision_text):
+    """The `P-n` lines of decision.md's `## Principles` that say broken."""
+    return [ln.strip() for ln in (body_section(decision_text or "", "Principles") or "").splitlines()
+            if re.search(r"\bP-\d+\b", ln) and re.search(r"\bbroken\b", ln, re.I)]
+
+
+def reproduce_test(build_text):
+    """build.md's `## Reproduce test`: (command, commit), either None when missing."""
+    section = body_section(build_text or "", "Reproduce test") or ""
+    cmd = commit = None
+    for line in section.splitlines():
+        m = re.match(r"^\s*[-*]\s+Command\s*:\s*`?(.+?)`?\s*$", line, re.I)
+        if m:
+            cmd = m.group(1).strip()
+        m = re.match(r"^\s*[-*]\s+Commit\s*:\s*`?([0-9a-f]{7,40})`?\s*$", line, re.I)
+        if m:
+            commit = m.group(1)
+    return cmd, commit
+
+
+def run_reproduce(wt, cmd, env, timeout):
+    """Run the reproduce command in the worktree: (exit code or None on a timeout, output tail)."""
+    try:
+        r = subprocess.run(["bash", "-c", cmd], cwd=wt, env=env, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, "\n".join((r.stdout + r.stderr).splitlines()[-20:])
+    except subprocess.TimeoutExpired:
+        return None, f"ran over {timeout} seconds"
+
+
+def red_green(data, cfg, rd):
+    """The gate's rule for a bug job: build.md's reproduce test fails at its own commit (the base plus the test, before
+    the fix) and passes at the branch's head. ([problems], report text)."""
+    wt = data["worktree"]
+    d = jobs_dir() / data["id"]
+    cmd, commit = reproduce_test((d / "build.md").read_text() if (d / "build.md").exists() else "")
+    if not cmd or not commit:
+        return (["build.md has no `## Reproduce test` with `- Command: <command>` and `- Commit: <sha>` (a bug job "
+                 "commits a failing test first)"], "")
+    sha = git(wt, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}", check=False)
+    if not sha:
+        return [f"the reproduce commit {commit} is not in the worktree"], ""
+    base = f"origin/{data['base']}"
+    on_branch = subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], cwd=wt).returncode == 0
+    on_base = subprocess.run(["git", "merge-base", "--is-ancestor", sha, base], cwd=wt).returncode == 0
+    if not on_branch or on_base:
+        return [f"the reproduce commit {sha[:9]} is not a commit of this branch"], ""
+    env = {**os.environ, "FACTORY_REPO": str(REPO), "FACTORY_BASE": base}
+    timeout = int(bugs_cfg(cfg)["timeout_minutes"]) * 60
+    head = git(wt, "rev-parse", "HEAD")
+    problems = []
+    try:
+        git(wt, "checkout", "-q", "--detach", sha)
+    except Refused as e:  # the checks left changes in tracked files, say
+        return [f"couldn't check out the reproduce commit {sha[:9]} to run it before the fix ({e})"], ""
+    try:
+        red, red_out = run_reproduce(wt, cmd, env, timeout)
+    finally:
+        git(wt, "checkout", "-q", "--force", data["branch"])
+    if git(wt, "rev-parse", "HEAD") != head:
+        problems.append("the worktree didn't come back to the branch's head after the red run")
+    green, green_out = run_reproduce(wt, cmd, env, timeout)
+    if red == 0:
+        problems.append(f"the reproduce test passes at {sha[:9]}, before the fix: it doesn't show the bug")
+    if red is None:
+        problems.append(f"the reproduce test {red_out} at {sha[:9]}")
+    if green != 0:
+        problems.append("the reproduce test fails at the branch's head: the fix doesn't make it pass"
+                        if green is not None else f"the reproduce test {green_out} at the branch's head")
+    report = (f"## Bug: red-green\n- Command: `{cmd}`\n- At {sha[:9]} (the test, before the fix): "
+              f"{'exit ' + str(red) if red is not None else 'timeout'} (must fail)\n"
+              f"- At {head[:9]} (the branch): {'exit ' + str(green) if green is not None else 'timeout'} "
+              f"(must pass)\n\n```\n{red_out}\n---\n{green_out}\n```\n")
+    (rd / "bug.log").write_text(f"$ {cmd}  # at {sha}\n{red_out}\n\n$ {cmd}  # at {head}\n{green_out}\n")
+    return problems, report
+
+
+def bug_verdict(qa_text):
+    m = re.search(r"^BUG:\s*(\w+)\s*$", qa_text or "", re.M | re.I)
+    return m.group(1).lower() if m else None
+
+
+def ticked_criteria(d):
+    """The acceptance criteria the newest qa.md ticks, or None when no QA ran (qa.enabled false)."""
+    report = latest_qa(d)
+    if not report:
+        return None
+    return {n for n, ok, _ in parse_qa(report.read_text())["criteria"] if ok}
+
+
+SPEC_FILE_HEAD = ("# {comp}: specs\n\n## Summary\n- What {comp} does today: one block per requirement, kept by the "
+                  "software factory from the jobs that changed it (`finish`), and by hand.\n- Ids are never reused: a "
+                  "removed requirement keeps its heading.\n\n## Requirements\n")
+
+
+def block_span(lines, rid):
+    """(start, end) of `### <rid> …` in a spec file's lines; end is the next `##`/`###` heading or the end."""
+    start = next((i for i, ln in enumerate(lines) if re.match(rf"^###\s+{re.escape(rid)}(\s|$)", ln)), None)
+    if start is None:
+        return None
+    end = next((j for j in range(start + 1, len(lines)) if re.match(r"^#{2,3}\s", lines[j])), len(lines))
+    return start, end
+
+
+def apply_spec_changes(root, cfg, changes, ticked, stamp):
+    """Merge spec changes into <root>/docs/specs/: ADDED appended, MODIFIED replaced (its Source kept), REMOVED cut to
+    its heading and a Removed line. Only changes whose criteria are all ticked (ticked None: every change). Returns
+    (applied ids, skipped [(id, why)], changed paths relative to root)."""
+    folder = specs_root(root, cfg)
+    applied, skipped, touched = [], [], []
+    texts = {}
+    for c in changes:
+        missing = [n for n in c["criteria"] if ticked is not None and n not in ticked]
+        if missing:
+            skipped.append((c["id"], "criteria " + ", ".join(map(str, missing)) + " not ticked by QA"))
+            continue
+        comp, _ = spec_id_parts(c["id"])
+        path = folder / f"{comp}.md"
+        if path not in texts:
+            texts[path] = path.read_text() if path.exists() else SPEC_FILE_HEAD.format(comp=comp)
+        lines = texts[path].rstrip("\n").split("\n")
+        span = block_span(lines, c["id"])
+        body = statement_lines(c["body"]) + [ln for ln in c["body"] if META_PREFIX.match(ln)]
+        if c["op"] == "ADDED":
+            if span:
+                skipped.append((c["id"], "already in the spec file"))
+                continue
+            lines += ["", f"### {c['id']} {c['title']}".rstrip(), *body, f"- Source: {stamp}"]
+        elif not span:
+            skipped.append((c["id"], "not in the spec file"))
+            continue
+        else:
+            s, e = span
+            old = lines[s:e]
+            head = lines[s] if not c["title"] else f"### {c['id']} {c['title']}"
+            sources = [ln for ln in old if re.match(r"^\s*-\s+(Source|Modified)\s*:", ln, re.I)]
+            if c["op"] == "MODIFIED":
+                new = [head, *body, *sources, f"- Modified: {stamp}"]
+            else:
+                new = [lines[s], *sources, f"- Removed: {stamp}: {c['reason']}"]
+            lines[s:e] = new + ([""] if e < len(lines) else [])
+        texts[path] = "\n".join(lines) + "\n"
+        applied.append(c["id"])
+    for path, text in texts.items():
+        if not path.exists() or path.read_text() != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            touched.append(str(path.relative_to(root)))
+    return applied, skipped, sorted(set(touched))
+
+
+def merge_specs(data, cfg):
+    """At finish: merge the spec's `## Spec changes` that QA verified into docs/specs/ in the job's branch, one commit,
+    pushed. Best effort like the task's comment: a warning and the commit undone when the push is refused."""
+    if not specs_cfg(cfg)["enabled"] or not data.get("worktree"):
+        return None
+    d = jobs_dir() / data["id"]
+    spec = d / "spec.md"
+    changes, _, problems = parse_spec_changes(spec.read_text() if spec.exists() else "")
+    if not changes or problems:
+        return None
+    wt = Path(data["worktree"])
+    if git(wt, "status", "--porcelain", check=False):
+        print(f"warning: {data['id']}: the worktree has uncommitted changes; specs not merged", file=sys.stderr)
+        return None
+    stamp = f"job {data['id']}" + (f", PR #{data['pr']}" if data.get("pr") else "") + f", {today_utc()}"
+    applied, skipped, touched = apply_spec_changes(wt, cfg, changes, ticked_criteria(d), stamp)
+    data["spec_changes"] = {"applied": applied, "skipped": [f"{i}: {why}" for i, why in skipped]}
+    if not touched:
+        return data["spec_changes"]
+    git(wt, "add", "--", *touched)
+    git(wt, "commit", "-q", "-m", subject(data, f"Specs: {', '.join(applied)} (job {data['id']})"))
+    try:
+        scan_before_push(data, load_config())
+        push_and_pr(data)
+    except Refused as e:
+        git(wt, "reset", "-q", "--hard", "HEAD~1", check=False)
+        print(f"warning: {data['id']}: the spec changes were not pushed ({e}); the commit is undone", file=sys.stderr)
+        data["spec_changes"] = {"applied": [], "skipped": [f"{i}: not pushed" for i in applied]}
+    return data["spec_changes"]
+
+
+def spec_lines(data, cfg):
+    """The PR comment's lines on the living specs merged at finish."""
+    sc = data.get("spec_changes") or {}
+    out = ""
+    if sc.get("applied"):
+        out += f"\n\nSpecs updated in `{specs_cfg(cfg)['dir']}/`: " + ", ".join(sc["applied"]) + "."
+    if sc.get("skipped"):
+        out += "\n\nSpec changes left out: " + "; ".join(sc["skipped"]) + "."
+    return out
+
+
+def component_paths():
+    """{component id: [path globs]} from docs/project.yaml's components (`paths:` or `path:`), where given."""
+    manifest = REPO / "docs" / "project.yaml"
+    if not manifest.exists():
+        return {}
+    out, cur = {}, None
+    for line in manifest.read_text().splitlines():
+        m = re.match(r"^\s*-?\s*id:\s*[\"']?([\w.-]+)", line)
+        if m:
+            cur = m.group(1)
+            continue
+        m = re.match(r"^\s*paths?:\s*\[(.*)\]\s*$", line) or re.match(r"^\s*path:\s*[\"']?([^\"'#]+?)[\"']?\s*$",
+                                                                      line)
+        if m and cur:
+            out.setdefault(cur, []).extend(p.strip().strip("\"'") for p in m.group(1).split(",") if p.strip())
+    return out
+
+
+def check_target_exists(root, target):
+    """Whether a `- Check:` that names a file (a test) points at one that exists; commands always pass."""
+    t = target.strip().strip("`").split("::")[0].split()[0] if target.strip() else ""
+    if not t or not PATHLIKE.search(t) or t.startswith(("-", "http")):
+        return True
+    return bool(list(Path(root).glob(t))) or (Path(root) / t).exists()
+
+
+def cmd_specs_check(*opts):
+    """specs-check [--base <ref>]: docs/specs/ in the main checkout: ids, statements, scenarios, checks that name an
+    existing test; with --base, a warning when the branch changes a component's code but not its spec."""
+    opts = list(opts)
+    base = None
+    if opts[:1] == ["--base"] and len(opts) == 2:
+        base = opts[1]
+    elif opts:
+        raise Refused("usage: factory.py specs-check [--base <ref>]")
+    cfg = load_config()
+    sc = specs_cfg(cfg)
+    reqs, problems = living_specs(REPO, cfg)
+    for rid, r in reqs.items():
+        if r["removed"]:
+            continue
+        for target in meta_values(r["body"], "Check"):
+            if not check_target_exists(REPO, target.strip("`")):
+                problems.append(f"{sc['dir']}/{r['file']}: {rid}'s check `{target}` names a file that doesn't exist")
+    warnings = []
+    if base:
+        changed = [p for p in sh("git", "diff", "--name-only", f"{base}...HEAD", cwd=REPO, check=False).splitlines()
+                   if p]
+        spec_files = {Path(p).stem for p in changed if p.startswith(sc["dir"] + "/")}
+        have = {f.stem for f in specs_root(REPO, cfg).glob("*.md")} if specs_root(REPO, cfg).is_dir() else set()
+        for comp, globs in component_paths().items():
+            if comp in have and comp not in spec_files and matches(changed, globs):
+                warnings.append(f"the branch changes {comp}'s code ({', '.join(matches(changed, globs)[:3])}) but "
+                                f"not {sc['dir']}/{comp}.md")
+    for w in warnings:
+        print(f"WARNING: {w}")
+    live = sum(1 for r in reqs.values() if not r["removed"])
+    if problems:
+        raise Refused(f"{len(problems)} problem(s) in {sc['dir']}/:\n" + "\n".join(f"- {p}" for p in problems))
+    print(f"{sc['dir']}/: {live} live requirement(s), {len(reqs) - live} removed, no problems"
+          + (f", {len(warnings)} warning(s)" if warnings else ""))
+
+
+def cmd_principles_check():
+    cfg = load_config()
+    pc = principles_cfg(cfg)
+    path = REPO / pc["file"]
+    if not path.is_file():
+        print(f"{pc['file']}: none (the factory checks no principles)")
+        return
+    rules, problems = parse_principles(path.read_text(), int(pc["max_rules"]))
+    if problems:
+        raise Refused(f"{pc['file']}: " + "; ".join(problems))
+    print(f"{pc['file']}: {len(rules)} principle(s)")
+
+
+def cmd_spec_check(job):
+    """spec-check <job>: the spec-done consistency check on a job's spec.md, without moving the job."""
+    job = resolve(job)
+    data, cfg = read_job(job), load_config()
+    d = jobs_dir() / job
+    if not (d / "spec.md").exists():
+        raise Refused("spec.md is missing")
+    feature = (d / "feature.md").read_text() if (d / "feature.md").exists() else ""
+    problems = spec_done_problems((d / "spec.md").read_text(), feature, cfg, data.get("worktree"))
+    if problems:
+        raise Refused("spec.md: " + "; ".join(problems))
+    print(f"{job}: spec.md passes the consistency check")
+
+
+def cmd_init_specs():
+    """init --specs: docs/specs/README.md and a docs/principles.md to edit, where they are missing."""
+    cfg = load_config()
+    wrote = []
+    for template, target in (("specs-README.md", REPO / specs_cfg(cfg)["dir"] / "README.md"),
+                             ("principles.md", REPO / principles_cfg(cfg)["file"])):
+        if target.exists():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text((PLUGIN / "templates" / template).read_text())
+        wrote.append(str(target.relative_to(REPO)))
+    print("wrote " + ", ".join(wrote) + ": edit docs/principles.md with the owner before committing it"
+          if wrote else "docs/specs/README.md and the principles file are already there")
 
 
 # ---------------------------------------------------------------- preflight
@@ -2820,6 +3585,7 @@ def task_problems(text, meta, approved=False):
     _, errors = done_when_checks(text)
     problems += errors
     problems += comment_problems(text)
+    problems += type_problems(meta)
     if "agent" in meta and meta["agent"] not in AGENTS:
         problems.append(f"frontmatter: agent '{meta['agent']}' is not one of {', '.join(AGENTS)}")
     if "complexity" in meta and str(meta["complexity"]).lower() not in TIERS:
@@ -2870,6 +3636,7 @@ def feature_problems(text, cfg, path=None, approved=False):
     if meta.get("priority") and not str(meta["priority"]).isdigit():
         problems.append(f"frontmatter: priority '{meta['priority']}' is not a whole number")
     problems += plan_fields_problems(text, meta)
+    problems += type_problems(meta)
     return problems
 
 
@@ -2964,7 +3731,7 @@ TIER_DEFAULTS = {"enabled": True, "default": "standard", "quick": {"reviewers": 
 ASSETS_DIR = "docs/features/assets"
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
 IMAGE_LINK = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)")
-CRITIC_KINDS = ("gap", "untestable", "edge-case", "assumption")
+CRITIC_KINDS = ("gap", "untestable", "edge-case", "assumption", "contradiction", "principle")
 CRITIC_FINDING = re.compile(r"^\s*[-*]\s+(S-\d+)\s+\[([a-z-]+)\]\s+(\S.*)$")
 PROMPT_LIST_MAX = 20  # entries of References / Images on a paths line; the rest are in job.json
 
@@ -3154,6 +3921,8 @@ def cmd_critique_done(job):
         crit["revisions"] += 1
         crit["open"] = [i for i, _, _ in findings]
         data["critique"] = crit
+        if (data.get("plan") or {}).get("wanted"):
+            data["plan"]["stale"] = True  # the planner revises plan.md after the spec writer's revision
         move(data, "spec", f"revise: critique.md ({len(findings)} findings)")
     else:
         data["critique"] = crit
@@ -5014,6 +5783,7 @@ def step_file(data, step):
     rd = d / f"round-{data['round']}"
     role, _, lens = step.partition(":")
     return {"intake": d / "intake.md", "spec-writer": d / "spec.md", "spec-critic": d / "critique.md",
+            "planner": d / "plan.md",
             "builder": d / "build.md", "qa": rd / "qa.md",
             "resolver": d / "resolve.md", "reviewer": rd / f"review-{lens}.md", "insights": d / "insights.md",
             "approver": d / "decision.md"}[role]
@@ -5031,6 +5801,8 @@ def step_line(data, step):
         return "Write the spec."
     if role == "spec-critic":
         return f"Critique the spec (pass {(data.get('critique') or {}).get('passes', 0) + 1})."
+    if role == "planner":
+        return "Revise the plan. Reason: critique.md." if (data.get("plan") or {}).get("passes") else "Write the plan."
     if role == "builder":
         if n == 0:
             return "Build round 1."
@@ -5268,7 +6040,8 @@ def cmd_drive(job):
             continue  # the job moved (needs-human, or approve after insights was skipped)
         data = read_job(job)
         d = jobs_dir() / job
-        done = {"spec": (cmd_advance, job, "build"), "critique": (cmd_critique_done, job),
+        done = {"spec": (cmd_advance, job, "build"), "plan": (cmd_advance, job, "build"),
+                "critique": (cmd_critique_done, job),
                 "qa": (cmd_qa_done, job), "resolve": (cmd_resolve_done, job),
                 "review": (cmd_review_done, job), "insights": (cmd_insights_done, job), "approve": (cmd_finish, job)}
         if stage == "intake":
@@ -5325,6 +6098,8 @@ def main(argv):
         "merge": (cmd_merge, None), "agent-for": (cmd_agent_for, 1), "copilot-check": (cmd_copilot_check, 0),
         "copilot-agents": (cmd_copilot_agents, None), "run-step": (cmd_run_step, None), "drive": (cmd_drive, 1),
         "critique-done": (cmd_critique_done, 1), "init": (cmd_init, None),
+        "specs-check": (cmd_specs_check, None), "spec-check": (cmd_spec_check, 1),
+        "principles-check": (cmd_principles_check, 0),
     }
     if not argv or argv[0] not in cmds:
         print(__doc__)
