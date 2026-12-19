@@ -83,7 +83,16 @@ tier, say why under `## Tier`.
 - **standard**: the usual flow: a full spec, then the build. Most features.
 - **complex**: several components or repos' worth of behaviour, a new data shape or migration, a design with
   real choices, many edge cases, or high risk. After the spec, a spec critic reviews it and the spec writer gets
-  one revision round before the build.
+  one revision round before the build. A complex job also gets a planner (plan.md) after the spec, which the
+  critic reviews with it.
+
+### Type
+
+Say `TYPE: bug` when the work fixes something that is broken (the feature's `type: bug`, or what it describes),
+else `TYPE: feature`. A bug job proves the bug first: the builder commits a failing test before the fix, and the
+gate checks it failed before and passes after. For a bug, ACCEPT only when the report says how to reproduce it (the
+feature's `## Reproduce` section, or steps in What): otherwise NEEDS-INFO, asking for the steps, what happens and
+what should happen.
 
 ## Write intake.md
 
@@ -93,6 +102,7 @@ RISK: low | medium | high
 SURFACES: ui, security, infra, docs | none
 RESCOPED: yes | no
 TIER: quick | standard | complex
+TYPE: feature | bug
 
 ## Summary
 - 3 to 5 bullets

@@ -1,7 +1,8 @@
 # Plan: software-factory, specs and design (ideas from OpenSpec and Spec Kit)
 
-**Status (2026-12-19):** Planned. Steps 1 to 6 are not started. Decisions are proposals until the owner
-confirms them (see *Open questions*).
+**Status (2026-12-20):** Steps 1 to 6 merged together as software-factory 0.19.0 (#68). The open questions were
+settled with the proposals below, at the owner's request to implement the plan. Step 7 (tag, runners, installs) and
+the live checks are left.
 
 ## Goal
 
@@ -126,9 +127,9 @@ A refusal sends the spec back to the writer as a retry with the list. It doesn't
   gets a warning (not a failure) in the readiness check of `portfolio-tasks.yaml`.
 - Optional in `checks.sh` (`init --propose-checks` adds it, commented).
 
-## Open questions (for the owner)
+## Open questions (settled 2026-12-20 with the proposals)
 
-| # | Question | Proposal |
+| # | Question | Decision |
 |---|---|---|
 | Q1 | Spec file per component, or per capability as OpenSpec does? | Per component: the task files already carry `component:` |
 | Q2 | Plan step on standard jobs by default? | No; complex only, opt in per repo |
@@ -140,12 +141,12 @@ A refusal sends the spec back to the writer as a retry with the list. It doesn't
 
 | Step | Status | PRs | Left |
 |---|---|---|---|
-| 1. Living specs: `docs/specs/` format (`reference/specs-format.md`), spec writer `## Spec changes`, critic `[contradiction]`, `finish` merges ticked changes, `/factory init` README, `spec_changes` in `factory-status/v1`, tests (0.19.0) | Planned | — | Done when: a job on a pilot repo ends with a PR that adds `docs/specs/<component>.md` with the job's requirements; a second job in the same component cites them in Context and lands a `MODIFIED` line |
-| 2. Consistency check `spec-done`: Done when / sub-tasks → criteria, requirement ↔ criterion, spec-change ids; refusal as a retry; tests (0.20.0) | Planned | — | Done when: a seeded spec that drops a Done when check is refused and fixed before the build |
-| 3. Plan step: agent `planner`, `plan.md`, critic reads both, `## Plan deviations` in `build.md`, `models.planner`, `plan.standard`, both the session and the copilot `drive` loop (0.21.0) | Planned | — | Done when: one live complex job with a `plan.md` the critic commented on, and the builder's deviations reviewed |
-| 4. Bug mode: `type: bug`, `## Reproduce`, red-green gate rule, QA `BUG:` line, approver on `partial` (0.22.0) | Planned | — | Done when: a real bug task on a pilot repo built into a PR whose first commit is a failing test the gate saw fail on the base |
-| 5. Principles: `docs/principles.md`, `/factory init` proposal, `[principle]` findings, reviewers and approver read it (0.23.0) | Planned | — | Done when: a seeded change that breaks a principle is caught before the approver |
-| 6. Spec drift check: `factory.py specs check`, readiness-check warning, `init --propose-checks` (0.24.0) | Planned | — | Then portfolio-map's half: a Specs tab per repo and project reading `docs/specs/` |
-| 7. Docs and release: README, `reference/feature-format.md`, `reference/repo-setup.md`, CHANGELOG; tags; homelab-gitops `profiles.yaml` `marketplace.ref`; `claude plugin update` on the PC and the Spark | Planned | — | After each step's merge |
+| 1. Living specs: `docs/specs/` format (`reference/specs-format.md`), spec writer `## Spec changes`, critic `[contradiction]`, `finish` merges ticked changes, `/factory init` README, `spec_changes` in `factory-status/v1`, tests (0.19.0) | Merged (2026-12-20) | #68 (all six steps, 0.19.0) | Done when: a job on a pilot repo ends with a PR that adds `docs/specs/<component>.md` with the job's requirements; a second job in the same component cites them in Context and lands a `MODIFIED` line |
+| 2. Consistency check `spec-done`: Done when / sub-tasks → criteria, requirement ↔ criterion, spec-change ids; refusal as a retry; tests (planned as 0.20.0, shipped in 0.19.0) | Merged (2026-12-20) | #68 (all six steps, 0.19.0) | Done when: a seeded spec that drops a Done when check is refused and fixed before the build |
+| 3. Plan step: agent `planner`, `plan.md`, critic reads both, `## Plan deviations` in `build.md`, `models.planner`, `plan.standard`, both the session and the copilot `drive` loop (planned as 0.21.0, shipped in 0.19.0) | Merged (2026-12-20) | #68 (all six steps, 0.19.0) | Done when: one live complex job with a `plan.md` the critic commented on, and the builder's deviations reviewed |
+| 4. Bug mode: `type: bug`, `## Reproduce`, red-green gate rule, QA `BUG:` line, approver on `partial` (planned as 0.22.0, shipped in 0.19.0) | Merged (2026-12-20) | #68 (all six steps, 0.19.0) | Done when: a real bug task on a pilot repo built into a PR whose first commit is a failing test the gate saw fail on the base |
+| 5. Principles: `docs/principles.md`, `/factory init` proposal, `[principle]` findings, reviewers and approver read it (planned as 0.23.0, shipped in 0.19.0) | Merged (2026-12-20) | #68 (all six steps, 0.19.0) | Done when: a seeded change that breaks a principle is caught before the approver |
+| 6. Spec drift check: `factory.py specs-check`, readiness-check warning, `init --propose-checks` (planned as 0.24.0, shipped in 0.19.0) | Merged (2026-12-20) | #68 (all six steps, 0.19.0) | The readiness-check warning in homelab-gitops `portfolio-tasks.yaml` (`specs-check --base`) is not wired yet; then portfolio-map's half: a Specs tab per repo and project reading `docs/specs/` |
+| 7. Docs and release: README, `reference/feature-format.md`, `reference/repo-setup.md`, CHANGELOG; tags; homelab-gitops `profiles.yaml` `marketplace.ref`; `claude plugin update` on the PC and the Spark | Docs merged (2026-12-20) | #68 | Tag `software-factory-v0.19.0`; homelab-gitops `profiles.yaml` `marketplace.ref`; `claude plugin update software-factory@cloudutsuk` on the PC and the Spark; `/factory init` (`init --specs`, principles) in each repo that wants it |
 
-Waiting on you: the open questions above, before step 1 starts.
+Waiting on you: the tag and the runners' plugin ref (step 7), then the live checks in each step's Left column.

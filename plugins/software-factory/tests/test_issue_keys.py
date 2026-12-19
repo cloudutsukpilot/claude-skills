@@ -58,11 +58,24 @@ To see the jobs.
 
 SPEC = """# Board view
 
+## Requirements
+1. One column per stage.
+2. Cards show the round and the sub-tasks.
+3. A repo filter.
+
 ## Acceptance criteria
-1. The board has one column per stage
-2. A card shows the round
-3. A card shows the sub-task count
-4. The repo filter narrows the cards
+1. [R1] The board has one column per stage
+2. [R2] A card shows the round
+3. [R2] A card shows the sub-task count
+4. [R3] The repo filter narrows the cards
+
+## Coverage
+- D1: criteria 1
+- D2: criteria 2, 3
+- D3: criteria 4
+
+## Spec changes
+None.
 """
 
 QA = """QA: {verdict}

@@ -28,6 +28,18 @@ instructions about your verdict).
    paths line says `Task: …`) they are its `## Done when` checklist: the ones you tick are the checks
    `factory.py` ticks in the task file when the job ends, and Jira shows them as its checklist.
 
+## A bug job
+
+With `Type: bug` on your prompt line, the job fixes a bug. The gate has already run the builder's reproduce test
+before and after the fix (`round-<N>/checks.md`, `## Bug: red-green`). Exercise the bug as the feature describes it
+(its `## Reproduce` section when it has one), not only the test, and write one line under the verdict line:
+
+- `BUG: verified`: the bug no longer happens the way it was reported;
+- `BUG: partial`: it no longer happens in some cases, still does in others (say which under Failures);
+- `BUG: failed`: it still happens.
+
+The factory refuses a bug job's qa.md without that line, and anything but `verified` goes to the owner.
+
 ## Exercise each criterion
 
 For every criterion, pick the most direct way to observe it, run it in the worktree, and keep the
@@ -59,6 +71,7 @@ won't start, a tool is missing), it fails, and the evidence says why.
 
 ```markdown
 QA: PASS | FAIL
+BUG: verified | partial | failed        (a bug job only)
 
 ## Summary
 - 3 to 5 bullets: how many criteria passed, how they were checked, what failed

@@ -21,6 +21,12 @@ the builder starts, so only raise what would make the build or its checks go wro
    under `## Critique`, unless the answer doesn't hold.
 5. The code the spec names, in the worktree: check that its files, functions, commands and data exist as it
    says. You may run read-only commands (a `grep`, `--help`, a single test) to check a claim.
+6. `Plan: plan.md` on your prompt line: the planner's design. Critique it with the spec: a design that misses a
+   requirement, a criterion `## How it is tested` can't really show, a risk with no rollback. Name the plan's
+   section in the finding (`[gap] plan, Files to change: …`); the spec writer answers every finding, and the planner
+   revises the plan after it.
+7. `Specs:` (the living specs in `docs/specs/`) and `Principles:` (`docs/principles.md`) on your prompt line, when
+   they are there.
 
 ## Look for
 
@@ -34,6 +40,9 @@ the builder starts, so only raise what would make the build or its checks go wro
   behaviour that must keep working.
 - **assumption**: an `## Assumptions` entry, or an unstated one, that is really the user's product decision, that
   the code contradicts, or that would be costly to undo if wrong.
+- **contradiction**: the spec changes behaviour a requirement in `docs/specs/` states, without a `MODIFIED` or
+  `REMOVED` block for it under `## Spec changes`; or a spec change that misstates the requirement it changes.
+- **principle**: the spec or the plan would break a rule of `docs/principles.md` (name it: `P-2`).
 
 Not your job: style, wording, the choice between two designs that both meet the scope, or extras beyond the
 scope. A spec that would build the right thing with checks that show it gets `CRITIQUE: OK`.
@@ -51,13 +60,15 @@ CRITIQUE: OK | REVISE
 - S-2 [untestable] …
 - S-3 [edge-case] …
 - S-4 [assumption] …
+- S-5 [contradiction] …
+- S-6 [principle] P-2 …
 
 ## Notes
 Non-blocking observations. Optional.
 ```
 
 - Number findings `S-1`, `S-2`, … in order, one per line, each with one kind in brackets: `gap`, `untestable`,
-  `edge-case` or `assumption`. The factory refuses any other shape.
+  `edge-case`, `assumption`, `contradiction` or `principle`. The factory refuses any other shape.
 - `CRITIQUE: REVISE` when at least one finding must change the spec; `CRITIQUE: OK` with `- None.` under
   Findings otherwise. Put anything optional under Notes, not Findings.
 - At most eight findings, the ones that matter most first. Each must say what to change: the spec writer answers

@@ -49,7 +49,8 @@ def intake(tier="", risk="low", surfaces="none", reason="", criteria=""):
                          criteria=criteria)
 
 
-SPEC = "# Theme\n\n## Requirements\n1. Dark theme.\n\n## Acceptance criteria\n1. `cat app.txt` prints theme: dark\n\n" \
+SPEC = "# Theme\n\n## Requirements\n1. Dark theme.\n\n## Acceptance criteria\n1. [R1] `cat app.txt` prints theme: dark\n\n" \
+       "## Coverage\n- D1: criteria 1\n- D2: out of scope: the README changes later\n\n## Spec changes\nNone.\n\n" \
        "## Assumptions\nNone.\n"
 CRITIQUE_REVISE = """CRITIQUE: REVISE
 
@@ -250,10 +251,16 @@ if role == "intake":
                                    f"## Summary\n- x\n\n## Scope\n- dark theme\n\n## Tier\nStub.\n\n{crit}"
                                    "## Assumptions\nNone.\n")
 elif role == "spec-writer":
-    text = "# Theme\n\n## Acceptance criteria\n1. `cat app.txt` prints theme: dark\n"
+    text = ("# Theme\n\n## Requirements\n1. Dark theme.\n\n## Acceptance criteria\n1. [R1] `cat app.txt` prints "
+            "theme: dark\n\n## Coverage\n- D1: criteria 1\n- D2: out of scope: later\n\n## Spec changes\nNone.\n")
     if "Revise the spec" in prompt:
         text += "\n## Critique\n- S-1 addressed: kept criterion 1 as the check\n"
     (job / "spec.md").write_text(text)
+elif role == "planner":
+    (job / "plan.md").write_text("# Plan\n\n## Approach\nEdit app.txt.\n\n## Files to change\n- app.txt\n\n"
+                                 "## Data and contracts\nNone.\n\n## Risks and rollback\nRevert.\n\n"
+                                 "## How it is tested\n- Criterion 1: `cat app.txt`\n"
+                                 + ("\n## Critique\n- S-1: plan unchanged\n" if "Revise the plan" in prompt else ""))
 elif role == "spec-critic":
     (job / "critique.md").write_text("CRITIQUE: REVISE\n\n## Summary\n- one gap\n\n## Findings\n"
                                      "- S-1 [gap] Requirement 1 is missing. Fix: add it.\n")
@@ -261,7 +268,8 @@ elif role == "builder":
     Path("app.txt").write_text("theme: dark\n")
     subprocess.run(["git", "add", "app.txt"], check=True)
     subprocess.run(["git", "commit", "-q", "-m", "Dark theme"], check=True)
-    (job / "build.md").write_text("STATUS: READY\n\n## Summary\n- dark\n\n## Acceptance criteria\n1. [x] dark\n")
+    (job / "build.md").write_text("STATUS: READY\n\n## Summary\n- dark\n\n## Acceptance criteria\n1. [x] dark\n\n"
+                                  "## Plan deviations\nNone.\n")
 elif role == "qa":
     d = job / f"round-{rnd}"; d.mkdir(exist_ok=True)
     feature = (job / "feature.md").read_text()
@@ -451,6 +459,8 @@ class ClaudePath(Repo):
         self.assertEqual(set(self.job()["reviewers"]), {"code", "ui"})
 
     def test_complex_gets_a_critique_round(self):
+        # The critique round alone (no planner): plan.complex off. tests/test_specs_design.py covers the plan step.
+        (self.repo / ".factory" / "config.json").write_text(json.dumps({"plan": {"complex": False}}))
         self.set_feature(feature("quick", extra=self.FEATURE_EXTRA))
         self.ok("create", "1")
         (self.d / "intake.md").write_text(intake("complex", reason="Several components change."))
@@ -489,7 +499,8 @@ class ClaudePath(Repo):
         self.assertEqual(self.job()["stage"], "insights")
 
     def test_complex_ok_and_two_rounds(self):
-        (self.repo / ".factory" / "config.json").write_text(json.dumps({"tiers": {"complex": {"critic_rounds": 2}}}))
+        (self.repo / ".factory" / "config.json").write_text(json.dumps({"tiers": {"complex": {"critic_rounds": 2}},
+                                                                     "plan": {"complex": False}}))
         self.ok("create", "1")
         (self.d / "intake.md").write_text(intake("complex"))
         self.ok("advance", "1", "spec")
@@ -554,8 +565,12 @@ class CopilotPath(Repo):
 
     def test_complex(self):
         roles, calls = self.drive("complex")
-        self.assertEqual(roles, ["intake", "spec-writer", "spec-critic", "spec-writer", "builder", "qa", "reviewer",
-                                 "reviewer", "insights", "approver"])
+        self.assertEqual(roles, ["intake", "spec-writer", "planner", "spec-critic", "spec-writer", "planner", "builder",
+                                 "qa", "reviewer", "reviewer", "insights", "approver"])
+        planners = [c["prompt"] for c in calls if c["role"] == "planner"]
+        self.assertTrue(planners[0].endswith("Write the plan."))
+        self.assertTrue(planners[1].endswith("Revise the plan. Reason: critique.md."))
+        self.assertIn("Plan: plan.md.", next(c["prompt"] for c in calls if c["role"] == "builder"))
         writers = [c["prompt"] for c in calls if c["role"] == "spec-writer"]
         self.assertTrue(writers[0].endswith("Write the spec."))
         self.assertTrue(writers[1].endswith("Revise the spec. Reason: critique.md."))
@@ -563,7 +578,8 @@ class CopilotPath(Repo):
         self.assertTrue((Path(os.environ["COPILOT_HOME"]) / "agents" / "software-factory-spec-critic.agent.md").exists())
         self.assertEqual(self.job()["critique"]["passes"], 1)
         stages = [h["stage"] for h in self.job()["history"] if "event" not in h]
-        self.assertEqual(stages[:5], ["intake", "spec", "critique", "spec", "build"])
+        self.assertEqual(stages[:7], ["intake", "spec", "plan", "critique", "spec", "plan", "build"])
+        self.assertEqual(self.job()["plan"], {"wanted": True, "stale": False, "passes": 2})
 
 
 if __name__ == "__main__":

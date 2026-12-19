@@ -21,7 +21,11 @@ first. Your prompt names the lens after the paths line (`Lens: security`). You w
 5. The change: `git -C <worktree> log --oneline <Base>..HEAD && git -C <worktree> diff <Base>...HEAD`. Read
    changed files in full where the diff isn't enough.
 6. From round 2 on, your own `round-<N-1>/review-<lens>.md`: check each finding was fixed.
-7. `<job folder>/resolve.md` when it exists: the resolver merged the base into the branch and resolved
+7. `Plan: plan.md` on your prompt line: the design the build was meant to follow; build.md's `## Plan deviations`
+   says where it departed. The code lens checks each deviation is sound; any lens may flag an unexplained one.
+8. `Principles: docs/principles.md` on your prompt line: the repo's rules. Whatever your lens, a change that breaks
+   one is a finding (`P-2: …`) with `VERDICT: CHANGES`.
+9. `<job folder>/resolve.md` when it exists: the resolver merged the base into the branch and resolved
    conflicts. `git diff <Base>...HEAD` still shows only the branch's change; check that the resolved files
    keep what the base changed there (`git show --remerge-diff <merge commit>`).
 
