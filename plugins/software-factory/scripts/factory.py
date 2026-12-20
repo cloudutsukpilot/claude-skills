@@ -73,6 +73,17 @@ Usage:
   factory.py recover <job>              a needs-human job stopped by recovery → back to the stage that failed
   factory.py merge ...                  refused, always: the factory never merges; the user merges the PR
 
+Live view and take control (0.20.0; portfolio-map's Watch and Take control, on the host that runs the job):
+  factory.py pause <job> --by LOGIN [--json]
+                                        the owner takes control: stop the agent (the step's process and its driver,
+                                        or at the driving session's next call when it drives other jobs too) and mark
+                                        the job paused-by-owner; every command that moves it then exits 3 (PAUSED:)
+  factory.py handback <job> --by LOGIN [--auto] [--json]
+                                        stdin: the owner's note. Needs the worktree clean, on the job branch and not
+                                        rewritten; writes handover.md (who, when, the note, the commits), logs a
+                                        taken-over event and restarts the paused step with `Reason: the owner took
+                                        over: handover.md.` (a new build round after the gate or from needs-human)
+
 Coding tool (claude or copilot; README "Coding tool"):
   factory.py agent-for <feature>        the tool that works a feature (number, id, slug or file) or its job, and where
                                         it comes from: feature, phase <plan>/<n> (docs/project.yaml phases:), project,
@@ -173,6 +184,7 @@ import re
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -202,7 +214,12 @@ TRANSITIONS = {
     "approve": {"recommended", "needs-human", "rejected"},
     "recommended": {"build", "resolve", "needs-human", "rejected"},
     "needs-human": {"build", "resolve", "rejected"},
+    # paused-by-owner (0.20.0): the owner took control of the job (live view and take control in portfolio-map).
+    # Only `pause` enters it and only `handback` leaves it, back to the stage it paused (or a new build round).
 }
+PAUSED = "paused-by-owner"
+# The stages the owner may take control in: a running job (but not mid-merge in resolve), or one waiting at needs-human.
+PAUSABLE = {"intake", "spec", "plan", "critique", "build", "gate", "qa", "review", "insights", "approve", "needs-human"}
 TERMINAL = {"merged", "closed", "rejected"}
 NON_INTERACTIVE = os.environ.get("FACTORY_NON_INTERACTIVE") == "1"
 # Sections a feature needs before it runs unattended: reviewers and the approver judge against Done when.
@@ -294,6 +311,10 @@ def pr_title(data):
 
 class Refused(Exception):
     pass
+
+
+class Paused(Refused):
+    """A command refused because the owner took control of the job (paused-by-owner): exit code 3."""
 
 
 # Merge calls the factory refuses (never_merge): REST merge endpoints and GraphQL merge mutations.
@@ -439,6 +460,8 @@ def move(data, stage, note=""):
         data["stalled"] = None
     if stage not in ("resolve", "needs-human"):
         data["resolving"] = None
+    if (data.get("handover") or {}).get("stage") != stage:
+        data["handover"] = None  # the step the owner handed back to is done
     data.setdefault("history", []).append({"at": now(), "stage": stage, **({"note": note} if note else {})})
     write_job(data)
     publish_status(data)
@@ -499,7 +522,9 @@ def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
     newest qa.md ticks) once QA has reported them; `tier` (0.12.0) once intake has decided it; `approval`
     (0.16.0, `{"by", "at"}`) when the owner marked it ready on portfolio-map's board; `type` (0.19.0, `bug` only) for a
     bug job and `spec_changes` (0.19.0, the requirement ids merged into docs/specs/) once finish merged them."""
-    stage = data["stage"]
+    paused = data.get("paused") if data["stage"] == PAUSED else None
+    # A paused job is published at the stage it paused in, with `paused` (0.20.0): readers keep their stages.
+    stage = paused["stage"] if paused else data["stage"]
     # While building, the round shown is the one being built; the gate counts it when it runs.
     rnd = data.get("round", 0) + (1 if stage == "build" else 0)
     outcome = {"recommended": "recommend", "merged": "recommend", "needs-human": "escalate",
@@ -524,6 +549,8 @@ def status_payload(data, max_rounds, subs, updated, trace, feature_subs=None):
     if feature_subs and feature_subs.get("done") is not None:
         payload["subtasks_done"] = feature_subs["done"]
         payload["subtasks_total"] = feature_subs["total"]
+    if paused:
+        payload["paused"] = {"by": paused["by"], "at": paused["at"], "step": paused.get("step")}
     return payload
 
 
@@ -540,6 +567,8 @@ def commit_state(data, crashed=False):
 
 def status_description(payload, crashed=False, internal=None):
     stage = payload["stage"] + (f" · {internal}" if internal in SUB_STAGE else "")
+    if payload.get("paused"):
+        stage += f" · paused by @{payload['paused']['by']}"
     parts = [stage, f"round {payload['round']}/{payload['max_rounds']}"]
     if payload["subtasks"]:
         parts.append(f"{payload['subtasks']['done']}/{payload['subtasks']['total']} subtasks")
@@ -596,7 +625,7 @@ def publish_status(data, crashed=False):
             if fsubs is None and adopted.get("subtasks_done") is not None:
                 fsubs = {"done": adopted["subtasks_done"], "total": adopted.get("subtasks_total")}
         payload = status_payload(data, cfg["max_rounds"], subs, now(), trace_url(os.environ), fsubs)
-        desc = status_description(payload, crashed, data["stage"])
+        desc = status_description(payload, crashed, (data.get("paused") or {}).get("stage") or data["stage"])
         state = {"state": commit_state(data, crashed), "context": STATUS_CONTEXT, "description": desc,
                  "target_url": payload["trace_url"] or data.get("pr_url")}
         body = status_comment_body(payload, desc)
@@ -1516,9 +1545,11 @@ def cmd_queue():
     for j in sorted(jobs.values(), key=lambda j: j["id"]):
         if j["stage"] in TERMINAL:
             continue
-        action = "wait" if j["stage"] in WAITING else "resume"
+        action = "wait" if j["stage"] in WAITING else "paused" if j["stage"] == PAUSED else "resume"
         stalled = j.get("stalled")
         note = f"\tstalled at {stalled['step']}: recover with factory.py recover {j['id']}" if stalled else ""
+        if j["stage"] == PAUSED:
+            note += f"\t@{(j.get('paused') or {}).get('by')} has control: don't touch it until they hand it back"
         tool = j.get("agent") or DEFAULT_AGENT
         note += f"\tagent {tool}" if tool != DEFAULT_AGENT else ""
         rows.append(f"{action}\t{j['id']}\t{j['stage']}\t{j['title']}{note}")
@@ -1599,7 +1630,9 @@ def cmd_create(feature, *opts):
         "risk": None, "surfaces": [], "models": cfg["models"], "reviewers": {}, "reviews": {}, "pr": None,
         "created": now(), "history": [{"at": now(), "stage": "intake"}],
     }
+    note_driver(data)
     write_job(data)
+    register_live(data)
     if key:
         print(f"{f['id']}: issue {key}, branch {data['branch']}", file=sys.stderr)
     if approval:
@@ -1670,6 +1703,7 @@ def to_critique(job, data, cfg, d, crit):
 def cmd_advance(job, stage):
     job = resolve(job)
     data, cfg = read_job(job), load_config()
+    note_driver(data)
     d = jobs_dir() / job
     cur = data["stage"]
     if cur == "intake":
@@ -2810,6 +2844,8 @@ def prompt_text(job, role):
         phase = data.get("phase") or task_phase(data["feature_path"])[1]
         line += (f" Task: {data['feature_path']} (epic/ layout, phase {phase}; factory.py closes it when the job "
                  "ends: don't edit its status, checks or comments).")
+    if handover_open(data):
+        line += " Handover: handover.md (the owner took control of this job and handed it back: read it first)."
     if data.get("adopted"):
         line += f" Adopted: from PR #{data['adopted']['pr']} (no spec.md or build.md here; read adopted.md)."
     if data.get("issue_key") and role in ("builder", "resolver", "insights"):
@@ -5237,8 +5273,10 @@ def cmd_started(job, step):
     at = datetime.now(timezone.utc)
     data["running"] = {"step": step, "started": fmt_time(at)}
     data["retry_at"] = None
+    note_driver(data)
     event(data, "started", step, at)
     write_job(data)
+    register_live(data)
     limit = timeout_minutes(recovery_cfg(load_config()), step)
     print(f"{job}: {step} started" + (f", timeout {limit} min" if limit else ""))
 
@@ -5789,8 +5827,25 @@ def step_file(data, step):
             "approver": d / "decision.md"}[role]
 
 
+HANDOVER_REASON = "Reason: the owner took over: handover.md."
+
+
+def handover_open(data):
+    """The owner handed this stage back (handback): its step's line says so, and the paths line has Handover:."""
+    return bool(data.get("handover")) and data["handover"].get("stage") == data.get("stage")
+
+
 def step_line(data, step):
     """The line after the paths line (SKILL.md section 1), as the /factory session would write it."""
+    line = base_step_line(data, step)
+    if not handover_open(data):
+        return line
+    if step.startswith("builder") and "Reason:" in line:
+        return line.split(" Reason:", 1)[0].rstrip(".") + ". " + HANDOVER_REASON
+    return line.rstrip() + " " + HANDOVER_REASON
+
+
+def base_step_line(data, step):
     role, _, lens = step.partition(":")
     n = data["round"]
     if role == "intake":
@@ -5828,8 +5883,10 @@ def start_step(data, step):
     at = datetime.now(timezone.utc)
     data["running"] = {"step": step, "started": fmt_time(at)}
     data["retry_at"] = None
+    note_driver(data)
     event(data, "started", step, at, tool="copilot")
     write_job(data)
+    register_live(data)
     return at
 
 
@@ -5878,6 +5935,12 @@ def run_step(job, step, line=None):
     with open(log, "w") as fh:
         proc = subprocess.Popen(argv, cwd=cwd, env=step_env(logs / "bin", attempts), stdout=fh,
                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        running = read_job(job)
+        if running.get("running"):
+            # The step's own process, so `pause` can stop it (live view and take control, 0.20.0).
+            running["running"]["pid"] = proc.pid
+            running["running"]["log"] = str(log.relative_to(d))
+            write_job(running)
         try:
             rc = proc.wait(timeout=float(limit) * 60)
         except subprocess.TimeoutExpired:
@@ -5885,6 +5948,8 @@ def run_step(job, step, line=None):
             proc.wait()
             rc = None
     data = read_job(job)
+    if data["stage"] == PAUSED:
+        return "paused", f"the owner took control of {job} while {step} ran"
     merges = log_merge_calls(log)
     new_attempts = (attempts.read_text() if attempts.exists() else "")[len(seen):]
     merges += [f"refused by the gh shim: {x}" for x in new_attempts.splitlines() if x.strip()]
@@ -5955,6 +6020,9 @@ def drive_step(job, step, line, say):
         outcome, detail = run_step(job, step, line)
         if outcome == "done":
             return "done"
+        if outcome == "paused":
+            say(detail)
+            return "stop"
         if outcome == "stopped":
             say(f"{step}: {detail} → needs-human")
             return "stop"
@@ -5995,6 +6063,11 @@ def cmd_drive(job):
         if text:
             print(f"{job}: {text}", flush=True)
 
+    global DRIVING
+    DRIVING = {"pid": os.getpid(), "kind": "drive"}
+    note_driver(data)
+    write_job(data)
+    register_live(data)
     refusals = {}
     extra = {}
     waited = set()
@@ -6013,6 +6086,9 @@ def cmd_drive(job):
             continue
         if stage in WAITING or stage in TERMINAL:
             say(f"{stage}" + (f" · {data.get('pr_url')}" if data.get("pr_url") else ""))
+            return
+        if stage == PAUSED:
+            say(f"{PAUSED}: @{(data.get('paused') or {}).get('by')} has control; `factory.py handback` restarts it")
             return
         if stage == "gate":
             out, refused = quietly(cmd_gate, job)
@@ -6054,6 +6130,8 @@ def cmd_drive(job):
             call = done[stage]
         out, refused = quietly(*call)
         say(out or refused)
+        if read_job(job)["stage"] == PAUSED:
+            continue  # the owner took control between the step and its done command
         if not refused:
             if stage == "resolve" and out.startswith("retry"):
                 note = out.rsplit(" ", 1)[-1]
@@ -6075,6 +6153,357 @@ def cmd_drive(job):
             extra[s] = f" The factory refused your file: {refused}"
             if stage == "review" and f.exists():
                 f.unlink()
+
+
+# ---------------------------------------------------------------- live view and take control (0.20.0)
+# portfolio-map's *Watch* and *Take control* on a running job (infra-local host/portfolio-terminal on the host that
+# runs it). The host reads job.json and the files around it; every change goes through two commands here:
+# - `pause <job> --by LOGIN`: stops the agent at a safe point and marks the job paused-by-owner. The step's own process
+#   (copilot, recorded by run-step) and its driver (`drive`, or the /factory session that called factory.py) are
+#   stopped, unless that session drives other jobs too: then the job is paused at the session's next factory.py call
+#   on it, which is refused (exit 3) and marks the pause safe. While paused, every command that moves the job refuses.
+# - `handback <job> --by LOGIN` (stdin: the owner's note): handover.md, a taken-over event, the owner's commits checked
+#   on the job branch and the worktree clean, then the job goes back to the stage it paused in (its step starts again
+#   with `Reason: the owner took over: handover.md.`), or to a new build round when the owner committed after the gate
+#   or the job was waiting at needs-human: the owner's commits go through the same gate, QA, reviewers and approver.
+# Jobs are listed for the host in <cache>/software-factory/jobs/<repo>-<tag>/<job>.json (register_live).
+
+DRIVING = None  # set by `drive`: this process drives the job (its in-process commands must not record a parent)
+DRIVER_ENVS = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
+PAUSE_GRACE = float(os.environ.get("FACTORY_PAUSE_GRACE", "10"))
+NO_NOTE = "the owner took over and left no note"
+# Commands that move a job or run its steps: refused while the owner has control.
+PAUSE_GUARDED = {"advance", "gate", "review-done", "finish", "feedback", "answer", "await-answer", "reject",
+                 "qa-done", "started", "retry", "wait", "watch", "timeout", "recover", "resolve-done", "update",
+                 "insights-done", "insights-skip", "run-step", "drive", "critique-done"}
+
+
+def cache_root():
+    return Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "software-factory"
+
+
+def register_live(data):
+    """Best effort: where the host finds this job (<cache>/software-factory/jobs/<repo>-<tag>/<job>.json)."""
+    try:
+        tag = hashlib.sha1(str(REPO).encode()).hexdigest()[:6]
+        folder = cache_root() / "jobs" / f"{REPO.name}-{tag}"
+        folder.mkdir(parents=True, exist_ok=True)
+        entry = {"repo": str(REPO), "job": data["id"], "job_dir": str(jobs_dir() / data["id"]),
+                 "worktree": data.get("worktree"), "registered": now()}
+        (folder / f"{data['id']}.json").write_text(json.dumps(entry, indent=2) + "\n")
+    except OSError as e:
+        print(f"warning: could not register {data['id']} for the live view: {e}", file=sys.stderr)
+
+
+def proc_cmdline(pid):
+    try:
+        return [a for a in Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").split("\0") if a]
+    except OSError:
+        return []
+
+
+def proc_ppid(pid):
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return int(stat.rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def is_claude(argv):
+    """A Claude Code process: the native `claude` binary, or node running the claude CLI."""
+    return any(Path(a).name in ("claude", "claude.exe") or "@anthropic-ai/claude-code" in a for a in argv[:3])
+
+
+def driver_info():
+    """The process that drives the job from here: `drive` itself, FACTORY_DRIVER_PID, or the Claude Code session that
+    called factory.py (the nearest claude ancestor). None when there is none (a person running a command by hand)."""
+    if DRIVING:
+        info = dict(DRIVING)
+    elif os.environ.get("FACTORY_DRIVER_PID", "").isdigit():
+        info = {"pid": int(os.environ["FACTORY_DRIVER_PID"]), "kind": os.environ.get("FACTORY_DRIVER_KIND", "session")}
+    else:
+        pid, info = os.getppid(), None
+        for _ in range(12):
+            if pid <= 1:
+                break
+            if is_claude(proc_cmdline(pid)):
+                info = {"pid": pid, "kind": "claude-session"}
+                break
+            pid = proc_ppid(pid)
+        if info is None:
+            return None
+    session = next((os.environ[k] for k in DRIVER_ENVS if os.environ.get(k)), None)
+    info.update(host=socket.gethostname(), cwd=os.getcwd(), at=now(), **({"session": session} if session else {}))
+    return info
+
+
+def note_driver(data):
+    """Record who drives the job (pause stops it). Keeps the recorded one when nothing drives this call."""
+    info = driver_info()
+    if info:
+        data["driver"] = info
+
+
+def descendants(pid):
+    """pid's process tree, children first (Linux /proc)."""
+    kids = {}
+    for p in Path("/proc").glob("[0-9]*"):
+        pp = proc_ppid(int(p.name))
+        kids.setdefault(pp, []).append(int(p.name))
+    out, todo = [], [pid]
+    while todo:
+        cur = todo.pop()
+        for k in kids.get(cur, []):
+            out.append(k)
+            todo.append(k)
+    return list(reversed(out))
+
+
+def stop_tree(pid, grace=None):
+    """SIGTERM pid and its descendants, SIGKILL what is left after `grace` seconds. Returns the pids signalled."""
+    grace = PAUSE_GRACE if grace is None else grace
+    pids = [*descendants(pid), pid]
+    for p in pids:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(p, signal.SIGTERM)
+    end = time.monotonic() + grace
+    while time.monotonic() < end and any(process_alive(p) for p in pids):
+        time.sleep(0.1)
+    for p in pids:
+        if process_alive(p):
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(p, signal.SIGKILL)
+    for p in pids:
+        with contextlib.suppress(ChildProcessError, OSError):
+            os.waitpid(p, os.WNOHANG)
+    return pids
+
+
+def shares_driver(data, drv):
+    """Other jobs of this repo that the same live session drives (pausing must not stop them)."""
+    out = []
+    if not jobs_dir().exists():
+        return out
+    for d in jobs_dir().iterdir():
+        f = d / "job.json"
+        if d.name == data["id"] or not f.exists():
+            continue
+        j = json.loads(f.read_text())
+        o = j.get("driver") or {}
+        if j["stage"] in PAUSABLE - {"needs-human"} and o.get("pid") == drv.get("pid") and o.get("host") == drv.get("host"):
+            out.append(j["id"])
+    return out
+
+
+def stop_agent(data):
+    """Stop what works the job now. Returns (safe, how, signalled pids)."""
+    if data["stage"] == "needs-human":
+        return True, "nothing was running (the job waited for you)", []
+    run, drv = data.get("running") or {}, data.get("driver") or {}
+    here = drv.get("host") in (None, socket.gethostname())
+    signalled = []
+    if run.get("pid") and process_alive(run["pid"]):
+        signalled += stop_tree(run["pid"])
+    if not drv.get("pid") or not here or not process_alive(drv["pid"]):
+        how = "the agent's step was stopped" if signalled else "no agent process was running on this host"
+        if drv.get("pid") and not here:
+            return False, f"the job is driven on {drv['host']}: it pauses at that run's next factory.py call", []
+        return True, how, signalled
+    others = [] if drv.get("kind") == "drive" else shares_driver(data, drv)
+    if others:
+        return (False, f"the run that drives it also drives {', '.join(others)}: the job pauses at that run's next "
+                "factory.py call on it (its current step may still finish)", signalled)
+    signalled += stop_tree(drv["pid"])
+    return True, f"the {drv.get('kind', 'driver')} process was stopped", signalled
+
+
+def opt_value(opts, name, required=False):
+    opts = list(opts)
+    if name in opts:
+        i = opts.index(name)
+        if i + 1 >= len(opts):
+            raise Refused(f"{name} needs a value")
+        return opts[i + 1]
+    if required:
+        raise Refused(f"{name} is required")
+    return None
+
+
+def login_opt(opts):
+    login = opt_value(opts, "--by", required=True)
+    if not APPROVER.match(login):
+        raise Refused(f"--by {login!r} is not a GitHub login")
+    return login
+
+
+def cmd_pause(job, *opts):
+    """pause <job> --by LOGIN [--json]: the owner takes control (portfolio-map's Take control)."""
+    login = login_opt(opts)
+    job = resolve(job)
+    data = read_job(job)
+    if data["stage"] == PAUSED:
+        p = data["paused"]
+        raise Refused(f"{job} is already paused by @{p['by']} since {p['at']}")
+    if data["stage"] == "resolve":
+        raise Refused(f"{job} is merging its base (resolve): take control once the resolver is done")
+    if data["stage"] not in PAUSABLE:
+        raise Refused(f"{job} is {data['stage']}: only a running job or one at needs-human can be taken over")
+    step = (data.get("running") or {}).get("step") or STEPS.get(data["stage"])
+    safe, how, signalled = stop_agent(data)
+    data = read_job(job)  # the stopped run may have written it meanwhile
+    if data["stage"] not in PAUSABLE:
+        raise Refused(f"{job} moved to {data['stage']} while it was being paused; nothing is paused")
+    setup_worktree(data)
+    wt = data["worktree"]
+    data["paused"] = {"by": login, "at": now(), "stage": data["stage"], "round": data.get("round", 0),
+                      "step": step if data["stage"] != "needs-human" else None,
+                      "head": git(wt, "rev-parse", "HEAD", check=False) or None,
+                      "safe": safe, "how": how, "driver": data.get("driver"), "signalled": signalled[-20:]}
+    data["stage"], data["running"], data["retry_at"] = PAUSED, None, None
+    data.setdefault("history", []).append({"at": now(), "stage": PAUSED, "by": login,
+                                           "note": f"paused by @{login}: {how}"})
+    write_job(data)
+    register_live(data)
+    publish_status(data)
+    if "--json" in opts:
+        print(json.dumps(live_info(data), indent=2))
+    else:
+        print(f"{job}: {PAUSED} by @{login} ({how})" + ("" if safe else "; not safe yet"))
+
+
+def live_info(data):
+    """What the host needs to attach to the job: its worktree, branch and job folder, and the pause."""
+    drv = data.get("driver") or {}
+    return {"job": data["id"], "stage": data["stage"], "paused": data.get("paused"), "repo": str(REPO),
+            "job_dir": str(jobs_dir() / data["id"]), "worktree": data["worktree"], "branch": data["branch"],
+            "base": data["base"], "agent": job_agent(data), "session": drv.get("session"),
+            "session_cwd": drv.get("cwd")}
+
+
+def mark_safe(job, command):
+    """A command on a paused job was refused: what drove the job has reached a safe point."""
+    data = read_job(job)
+    p = data.get("paused") or {}
+    if not p.get("safe"):
+        p.update(safe=True, how=f"the run stopped at its next factory.py call ({command})", safe_at=now())
+        data["paused"] = p
+        write_job(data)
+    return p
+
+
+def check_not_paused(command, job):
+    try:
+        job = resolve(job)
+        data = read_job(job)
+    except (Refused, OSError, ValueError):
+        return  # the command reports a missing job itself
+    if data.get("stage") != PAUSED:
+        return
+    p = mark_safe(job, command)
+    raise Paused(f"{job} is {PAUSED}: @{p.get('by')} took control at {p.get('at')}. The factory doesn't move it "
+                 f"until they hand it back (`factory.py handback {job} --by <login>`): stop working on this job, "
+                 "don't start its agents and leave its worktree alone; carry on with the other jobs")
+
+
+def takeover_commits(wt, head):
+    if not head:
+        return []
+    out = git(wt, "log", "--reverse", "--format=%h %an: %s", f"{head}..HEAD", check=False)
+    return [line for line in (out or "").splitlines() if line.strip()]
+
+
+def handover_text(data, p, login, note, commits, stat, auto, restart):
+    at = now()
+    how = " (automatically: the takeover was idle)" if auto else ""
+    return (f"HANDOVER: @{p['by']} took control at {p['at']} ({p['stage']}"
+            + (f", step {p['step']}" if p.get("step") else "") + f"); handed back by @{login} at {at}{how}\n\n"
+            f"## Note\n{note.strip() or NO_NOTE}\n\n"
+            "## Commits made during the takeover\n"
+            + ("\n".join(f"- {c}" for c in commits) if commits else "None.") + "\n\n"
+            f"## Files changed during the takeover\n" + (f"```\n{stat}\n```" if stat else "None.") + "\n\n"
+            f"## What happens next\n{restart}\nThe owner's commits go through the same gate, QA, reviewers and approver "
+            "as the agents'; the factory still never merges.\n")
+
+
+def cmd_handback(job, *opts):
+    """handback <job> --by LOGIN [--auto] [--json], stdin: the owner's note."""
+    login = login_opt(opts)
+    auto = "--auto" in opts
+    job = resolve(job)
+    data = read_job(job)
+    if data["stage"] != PAUSED:
+        raise Refused(f"{job} is {data['stage']}, not {PAUSED}: there is nothing to hand back")
+    p = data["paused"]
+    wt = data["worktree"]
+    if not Path(wt).exists():
+        raise Refused(f"the worktree {wt} is gone: recreate it (`git worktree add {wt} {data['branch']}`) first")
+    branch = git(wt, "branch", "--show-current", check=False)
+    if branch != data["branch"]:
+        raise Refused(f"the worktree is on {branch or 'a detached HEAD'}, not the job's branch {data['branch']}: "
+                      f"`git switch {data['branch']}` (bring your commits onto it), then hand back again")
+    dirty = git(wt, "status", "--porcelain", check=False)
+    if dirty:
+        raise Refused("the worktree has uncommitted changes: commit them on the job branch (or stash or remove "
+                      f"them), then hand back again:\n{dirty}")
+    head = p.get("head")
+    if head and subprocess.run(["git", "merge-base", "--is-ancestor", head, "HEAD"], cwd=wt,
+                               capture_output=True).returncode != 0:
+        raise Refused(f"the branch no longer contains {head[:12]}, where it was when you took control: the factory "
+                      "never rewrites a job's branch (no force-push). Put the branch back on top of it, then hand "
+                      "back again")
+    commits = takeover_commits(wt, head)
+    stat = git(wt, "diff", "--stat", f"{head}..HEAD", check=False) if head and commits else ""
+    note = sys.stdin.read() if not sys.stdin.isatty() else ""
+    note = note.strip()[:8000] or NO_NOTE
+    prev = p["stage"]
+    late = prev in ("gate", "qa", "review", "insights", "approve")
+    if prev == "needs-human" or (commits and late):
+        target, restart = "build", ("A new build round: the builder reads this note and your commits, finishes the "
+                                    "work against the spec and writes build.md; then the gate.")
+    else:
+        target = prev
+        restart = f"{prev} starts again" + (f" ({p['step']})" if p.get("step") else "") + " with this note."
+    d = jobs_dir() / job
+    if (d / "handover.md").exists():
+        k = len(list(d.glob("handover-*.md"))) + 1
+        (d / "handover.md").rename(d / f"handover-{k}.md")
+    (d / "handover.md").write_text(handover_text(data, p, login, note, commits, stat, auto, restart))
+    at = datetime.now(timezone.utc)
+    event(data, "taken-over", p.get("step") or prev, at, by=p["by"], handed_back_by=login,
+          commits=len(commits), auto=auto or None, note=note[:200])
+    data["paused"], data["stage"] = None, prev
+    data["last_takeover"] = {"by": p["by"], "at": p["at"], "back": fmt_time(at), "commits": len(commits),
+                             "auto": auto, "stage": prev}
+    data["stalled"] = None
+    if target == "build":
+        data["round_start"] = data["round"]
+        data["stage"] = "needs-human"  # a takeover counts as feedback: needs-human → build, a fresh round budget
+        move(data, "build", "handover.md")
+    else:
+        if prev == "review":
+            data["reviews"] = {r: "pending" for r in data.get("reviewers", {})}
+        data["attempts"], data["running"], data["retry_at"] = {}, None, None
+        data.setdefault("history", []).append({"at": now(), "stage": prev, "note": "handed back: handover.md"})
+    data["handover"] = {"file": "handover.md", "stage": data["stage"], "by": login, "at": fmt_time(at)}
+    write_job(data)
+    register_live(data)
+    publish_status(data)
+    out = {**live_info(data), "handover": str(d / "handover.md"), "commits": commits,
+           "resume": resume_command(data)}
+    if "--json" in opts:
+        print(json.dumps(out, indent=2))
+    else:
+        print(f"{job}: handed back by @{login} → {data['stage']} ({len(commits)} commit(s)); restart with: "
+              + " ".join(shlex.quote(a) for a in out["resume"]["argv"]))
+
+
+def resume_command(data):
+    """How to start driving the job again from the repo's main checkout."""
+    if job_agent(data) == "copilot":
+        return {"tool": "copilot", "argv": [sys.executable, str(Path(__file__).resolve()), "drive", data["id"]]}
+    return {"tool": "claude", "argv": ["claude", "-p", f"/factory run {data['id']}"],
+            "command": f"/factory run {data['id']}"}
 
 
 def cmd_merge(*_args):
@@ -6100,6 +6529,7 @@ def main(argv):
         "critique-done": (cmd_critique_done, 1), "init": (cmd_init, None),
         "specs-check": (cmd_specs_check, None), "spec-check": (cmd_spec_check, 1),
         "principles-check": (cmd_principles_check, 0),
+        "pause": (cmd_pause, None), "handback": (cmd_handback, None),
     }
     if not argv or argv[0] not in cmds:
         print(__doc__)
@@ -6113,6 +6543,11 @@ def main(argv):
         n = None
     if argv[0] in ("update", "adopt") and len(args) == 3:  # <job> --pr N
         n = 3
+    if argv[0] in ("pause", "handback"):  # <job> --by LOGIN [--auto] [--json]
+        if not args:
+            print(f"usage: factory.py {argv[0]} <job> --by <login> [--json]", file=sys.stderr)
+            return 2
+        n = None
     if argv[0] == "run-step" and len(args) < 2:
         print("usage: factory.py run-step <job> <step> [--tool copilot] [<step line>]", file=sys.stderr)
         return 2
@@ -6120,7 +6555,12 @@ def main(argv):
         print(f"usage: factory.py {argv[0]} " + " ".join(["<arg>"] * n), file=sys.stderr)
         return 2
     try:
+        if argv[0] in PAUSE_GUARDED and args:
+            check_not_paused(argv[0], args[0])
         fn(*args)
+    except Paused as e:
+        print(f"PAUSED: {e}", file=sys.stderr)
+        return 3
     except Refused as e:
         print(f"REFUSED: {e}", file=sys.stderr)
         return 1

@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready), or task files in epic/ (status todo with ready true, portfolio/v2), go through intake (which picks a complexity tier: quick skips the spec writer, complex adds a spec critic) → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run (also `run <feature> --approved-by <login>`, a task marked ready on portfolio-map's board), status, new, check, init, answer, feedback, update, recover, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
+description: Run the software factory in the current repo. Feature requests written as files in docs/features/ (status ready), or task files in epic/ (status todo with ready true, portfolio/v2), go through intake (which picks a complexity tier: quick skips the spec writer, complex adds a spec critic) → spec → build → gate (the repo's own checks; a conflict with the base goes to the resolver) → QA (each acceptance criterion exercised) → reviewers → insights (lessons into docs/memory/) → approver, and each ends as a reviewed pull request that the user merges; the factory never merges. Use when the user types /factory with run (also `run <feature> --approved-by <login>`, a task marked ready on portfolio-map's board), status, new, check, init, answer, feedback, update, recover, pause, handback, reject or sync, or asks to "run the factory", "build the ready features", "queue a feature for the factory", "check this feature is ready", "update the branch of a factory PR", or "set this repo up for the factory".
 ---
 
 # Factory
@@ -89,6 +89,7 @@ output, then the step line:
 | resolver, checks failed | `Resolve again. Reason: the checks failed on your resolution; see resolve-checks-k.md.` |
 | resolver, after a timeout | `Resolve again. Reason: stopped for taking too long; your last state is in timeout-resolver-k.md.` |
 | any step, retried | the same line as the failed attempt, then `This is retry k: the previous attempt failed (<one-line error>).` |
+| any step, after the owner handed the job back | the step's line, then `Reason: the owner took over: handover.md.` (the builder: `Build round N+1. Reason: the owner took over: handover.md.`); `factory.py prompt` adds `Handover: handover.md` to the paths line while it applies |
 | reviewer | `Lens: <lens>. Review round N.` (and `Port: <job port + 1>` for `ui`) |
 | insights | `Record the lessons of round N.` |
 | approver | `Decide on round N.` |
@@ -175,8 +176,8 @@ feature `draft` or `ready`.
 ### /factory run [<feature>]
 
 1. `factory.py sync`, then `factory.py queue`. It prints `concurrency C, active A` and one row per job or feature:
-   `resume` (unfinished job), `wait` (waiting for the user: list these, don't touch them), `new`
-   (ready feature with no job).
+   `resume` (unfinished job), `wait` (waiting for the user: list these, don't touch them), `paused` (the owner
+   took control from portfolio-map: list these, don't touch them), `new` (ready feature with no job).
    **Trust the queue.** A `new` row is a ready feature with no job: create the job. A `resume` row is a job
    to drive from its stage. Never skip one because git history, the code or the feature's age suggests it
    is already built: the commit and PR that *added the feature file* carry the feature's title too, and
@@ -219,6 +220,13 @@ prints one of:
 - `no answer (<why>)`: the job stays in `needs-info`, exactly as without the setting: report it as waiting, with
   the questions.
 Never answer the questions yourself and never stop the command early.
+
+### /factory pause <job> / handback <job> <note>
+
+The owner takes control of a job (portfolio-map's *Take control* calls these on the host that runs it; README,
+"Live view and take control"). `factory.py pause <job> --by <login>` stops the agent and marks the job
+`paused-by-owner`; `echo "<note>" | factory.py handback <job> --by <login>` writes `handover.md` and restarts the
+step. Run them only when the user asks, with their GitHub login.
 
 ### /factory status
 
@@ -416,6 +424,13 @@ about to end (a CI time limit) while a job waits for a retry, leave it: the next
 stage.
 
 ## 4. Rules
+
+- **A paused job is the owner's.** When any `factory.py` command for a job exits 3 with `PAUSED: … paused-by-owner`,
+  the owner took control of it (portfolio-map's *Take control*): stop that job's agents if any still run (TaskStop),
+  don't retry, don't call another command for it and don't touch its worktree; report the line and carry on with the
+  other jobs. The owner hands it back with `factory.py handback`, and the next `/factory run` resumes it from its
+  stage with the handover line (section 1). The run itself may also be stopped by the pause when it drives only that
+  job: that is expected, not a failure.
 
 - Never merge, never push to the base branch, never deploy, never edit `job.json` or files in a job's
   worktree yourself. The user merges. Never call `gh pr merge`, a merge API or `factory.py merge` (it only
