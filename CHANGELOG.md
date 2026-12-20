@@ -53,6 +53,34 @@ diagram studio, `docs/plans/diagram-studio.md`.)
 - `scripts/edit-check.cjs`: a browser check of all of the above on the example, including the saved file;
   added to the checks before a PR. Reader mode is unchanged (`preview.cjs` passes as before).
 
+## software-factory 0.20.0 — 2026-12-20
+
+Live view and take control: the factory half of portfolio-map's *Watch* and *Take control* on a running job (plan
+phase 19). infra-local `host/portfolio-terminal` reads the job on the host and runs the owner's terminal in its
+worktree; the factory pauses the job, refuses to move it while the owner has it, and restarts it from a hand-back.
+
+- **New state `paused-by-owner`.** `factory.py pause <job> --by <login> [--json]` takes a running job (not one in
+  `resolve`) or one at `needs-human`: it stops the step's process and its driver with their child processes, or,
+  when the `/factory` session that drives it also drives other jobs, pauses it at that session's next call. `job.json`
+  keeps `paused: {by, at, stage, round, step, head, safe, how}`.
+- **Refusals while paused.** Every command that moves a job or runs its steps (`advance`, `gate`, `qa-done`,
+  `review-done`, `finish`, `drive`, `run-step`, `started`, `retry`, `feedback`, `reject`, …) exits 3 with
+  `PAUSED: … paused-by-owner`. `drive` stops when the job is paused under it. `queue` lists the job as `paused`.
+  SKILL.md: leave a paused job alone and carry on with the others.
+- **`factory.py handback <job> --by <login> [--auto] [--json]`** (stdin: the owner's note). Refuses a dirty
+  worktree, another branch, or a branch rewritten since the pause. Writes `handover.md` (who, when, the note, the
+  commits made during the takeover, the files they changed), logs a `taken-over` event, and restarts the paused step
+  with `Reason: the owner took over: handover.md.`; `prompt` adds `Handover: handover.md`. Commits after the gate, or
+  a takeover at `needs-human`, start a new build round instead, so the owner's commits go through the gate, QA,
+  reviewers and approver. `--json` prints how to drive the job again.
+- **Who drives a job**: `job.json` `driver` (`drive`, the calling Claude Code session, or `FACTORY_DRIVER_PID`), and a
+  copilot step's process in `running.pid`. **Where the host finds jobs**:
+  `<cache>/software-factory/jobs/<repo>-<tag>/<job>.json`.
+- **Status**: a paused job is published at the stage it paused in, with an optional `paused: {by, at, step}` in
+  `factory-status/v1` and `· paused by @login` in the commit status description.
+- Agents: `reference/where-you-work.md` and the builder read `handover.md` when the owner took over.
+- Tests: `tests/test_take_control.py`.
+
 ## software-factory 0.19.0 — 2026-12-20
 
 Specs and design, with ideas from OpenSpec and Spec Kit in the factory's own formats (plan phase 18,

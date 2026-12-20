@@ -27,7 +27,10 @@ in the worktree, commit on the job's branch, and write exactly one factory file,
    have to depart from it (the code isn't as the plan thought, a better way turns up), do, and say so under
    `## Plan deviations` in build.md. `Principles: docs/principles.md`: rules you never break.
 5. `Type: bug` on your prompt line: see **Bug mode** below.
-6. On a later round, the reason you were started again, and the existing `build.md`:
+6. `Reason: the owner took over: handover.md.` on your step line: the owner worked on the branch while the job was
+   paused (`<job folder>/handover.md`, where-you-work.md). Check their commits against the spec as if they were
+   yours, finish what the note says is left, and name their commits in build.md's Summary.
+7. On a later round, the reason you were started again, and the existing `build.md`:
    - `round-<N-1>/checks.md` with `GATE: FAIL`: fix what failed (`checks.log` next to it has detail).
      If it says the branch conflicts with the base (the repo turned the resolver off, or the base kept
      moving), `git merge <Base>` and resolve keeping both sides' intent.
