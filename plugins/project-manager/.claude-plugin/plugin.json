@@ -1,6 +1,6 @@
 {
   "name": "project-manager",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Keep a repo's plan in epic/ (portfolio-map's portfolio-epic/v1 format: EPIC.md, a PHASE.md per phase folder, a file per task, mirrored to Jira as Epic, Story and Sub-task). setup puts a repo on the layout and moves an onboarded repo's docs/plan.md, docs/plans and docs/features into it; setup checks every moved task against the repo's PRs and code and rewrites it with a plain area-led title, its real status and a planned-built-now history; update refreshes only the open items from merged and open PRs and brings them into the format; place files a feature request in its phase and task before the work starts.",
   "author": {
     "name": "Sakharam Shinde",

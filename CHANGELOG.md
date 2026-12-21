@@ -2,6 +2,22 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## project-manager 0.3.5 — 2026-12-22
+
+`epic.py` writes front matter values that YAML reads back as written. Before, `epic.py set FILE "title=Fix: retry #12"`
+wrote `title: {'Fix': 'retry'}`: the value was read as YAML on the command line, so `: ` made a mapping and ` #` started
+a comment.
+
+- `set` takes a value as text, as written. Only `true`/`false`, a plain integer or decimal, a `[flow, list]` and a
+  `"quoted"` or `'quoted'` string are read as YAML. A list YAML can't read (`prs=[#12, repo#13]`) is split on commas.
+  `yes`, `on`, `null`, `~` and `012` stay text now; `key=` still removes a key.
+- Every writer (`set`, `new-task`, `new-phase`, the backlog `PHASE.md`, `adr new`, `adr fix`, `migrate-feature`)
+  double-quotes a value that a plain scalar would misread: empty, leading or trailing spaces, a leading indicator
+  (`` -?:,[]{}#&*!|>'"%@` ``), `: ` or ` #` inside, a trailing `:`, a line break or tab, or text YAML reads as
+  another type (`true`, `no`, `null`, `12`, `012`, `1.0`, `.inf`). In a flow list `,[]{}` are quoted too. `\` and `"`
+  are escaped. Dates (`YYYY-MM-DD`) and other safe text stay unquoted, so existing files don't change.
+- Tests: `set` and `new-task`/`new-phase` round trips with `:`, `#`, quotes, backslashes and YAML keywords.
+
 ## interactive-diagrams 1.19.0 — 2026-12-06
 
 The skills use the diagram studio and publish into a site. (Step 4 of the diagram studio,

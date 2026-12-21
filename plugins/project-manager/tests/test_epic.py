@@ -943,5 +943,77 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(ev["planned"]["status"], "done")
 
 
+    # Front matter quoting ---------------------------------------------------------------------
+    def test_set_quotes_values_yaml_would_misread(self):
+        f = "epic/00-foundations/001-api-skeleton.md"
+        values = {
+            "title": "Fix: retry #12",
+            "summary": "#1 first, then: the rest",
+            "owner_note": 'a "quoted" word and a \\ backslash',
+            "word": "yes",
+            "code": "012",
+            "pad": "  padded ",
+            "ind": "- not a list",
+            "star": "*bold*",
+            "time": "10:30",
+        }
+        code, out = run(*self.r, "set", f, *[f"{k}={v}" for k, v in values.items()])
+        self.assertEqual(code, 0, out)
+        text = (self.repo / f).read_text()
+        meta, _, err = epic.split(text)
+        self.assertIsNone(err)
+        for k, v in values.items():
+            self.assertEqual(meta[k], v, k)
+        self.assertIn('title: "Fix: retry #12"\n', text)
+        run(*self.r, "render")
+        self.assertEqual(run(*self.r, "check")[0], 0)
+        # set again: the reader takes the quoted value back and writing it does not change it
+        self.assertEqual(run(*self.r, "set", f, "status=in-progress")[0], 0)
+        self.assertEqual(epic.split((self.repo / f).read_text())[0]["title"], "Fix: retry #12")
+
+    def test_set_typed_values_and_safe_text_stays_plain(self):
+        f = "epic/00-foundations/001-api-skeleton.md"
+        args = ["ready=false", "n=12", "ratio=1.5", "prs=[#12, repo#13]", "labels=[api, \"a, b\"]", 'q="x: y"']
+        args += ["summary=A plain summary, with a comma", "url=https://example.com/a?b=c"]
+        self.assertEqual(run(*self.r, "set", f, *args)[0], 0)
+        text = (self.repo / f).read_text()
+        meta = epic.split(text)[0]
+        self.assertIs(meta["ready"], False)
+        self.assertEqual((meta["n"], meta["ratio"]), (12, 1.5))
+        self.assertEqual(meta["prs"], ["#12", "repo#13"])
+        self.assertEqual(meta["labels"], ["api", "a, b"])
+        self.assertEqual(meta["q"], "x: y")
+        self.assertIn("summary: A plain summary, with a comma\n", text)
+        self.assertIn("url: https://example.com/a?b=c\n", text)
+        self.assertRegex(text, r"\nupdated: \d{4}-\d{2}-\d{2}\n")
+
+    def test_new_task_and_phase_quote_titles(self):
+        run(*self.r, "render")
+        code, out = run(
+            *self.r, "new-task", "--phase", "00", "--title", "Fix: retry #12", "--plain-title",
+            "--summary", "Retry: on #5xx", "--component", "api", "--no-remote",
+        )
+        self.assertEqual(code, 0, out)
+        meta, _, err = epic.split((self.repo / out.strip()).read_text())
+        self.assertIsNone(err)
+        self.assertEqual((meta["title"], meta["summary"]), ("Fix: retry #12", "Retry: on #5xx"))
+        code, out = run(
+            *self.r, "new-phase", "--num", "20", "--title", "Ops: on-call #2", "--summary", "yes", "--reporter", "octo"
+        )
+        self.assertEqual(code, 0, out)
+        meta = epic.split((self.repo / out.strip()).read_text())[0]
+        self.assertEqual((meta["title"], meta["summary"]), ("Ops: on-call #2", "yes"))
+
+    def test_dump_round_trips(self):
+        import yaml
+
+        for s in ["plain", "Fix: retry #12", "#x", "x #y", "a: b", "end:", "true", "No", "~", "null", "1", "0x1f",
+                  "1.0", ".inf", "", " pad", "pad ", "-x", "?x", "[x]", "{x}", "&a", "*a", "!t", "|", ">", "'q",
+                  '"q', "%p", "@a", "`c", 'a\\b"c', "line\nbreak", "tab\there", "a, b", "x]"]:
+            self.assertEqual(yaml.safe_load(f"k: {epic.dump(s)}"), {"k": s}, s)
+            self.assertEqual(yaml.safe_load(f"k: {epic.dump([s, 'z'])}"), {"k": [s, "z"]}, s)
+        for s in ["plain text", "a, b", "http://x.y/z", "2026-12-10", "API: skeleton"[:3]]:
+            self.assertFalse(epic.dump(s).startswith('"'), s)
+
 if __name__ == "__main__":
     unittest.main()
