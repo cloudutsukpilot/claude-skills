@@ -17,7 +17,9 @@ Commands (all take --repo DIR, default the current directory):
   new-task --phase NN|backlog --title T --component C [--summary S] [--slug S] [--reporter L]
            [--priority P] [--number NNN]
   set FILE key=value ...               set front matter keys (and updated: today, UTC), keeping the rest of the file;
-                                       key= removes a key, a pair without = is refused
+                                       key= removes a key, a pair without = is refused; a value is text as
+                                       written (quoted in the file when YAML would misread it) unless it is
+                                       true/false, a plain number, a [flow, list] or "quoted"
   comment FILE --login L --source S [--ref R] (--body TEXT | --body-file F | stdin)
   inventory [--json]                   the old portfolio/v1 files a setup has to move, each feature with the phase
                                        its old plan row or legacy id maps it to (or unplaced)
@@ -489,31 +491,79 @@ def fm_set(text: str, values: dict) -> str:
     return "---\n" + "\n".join(lines) + "\n---\n" + text[m.end() :]
 
 
-def dump(value) -> str:
+# A plain (unquoted) YAML scalar may not start with an indicator character, and may not hold `: ` or ` #` (a
+# mapping and a comment) or end in `:`. In a flow list `,[]{}` end the item, so they are quoted there too.
+PLAIN_START = "-?:,[]{}#&*!|>'\"%@`"
+FLOW_CHARS = ",[]{}"
+
+
+def plain_ok(s: str, flow: bool = False) -> bool:
+    """True when `s` can be written unquoted and still reads back as the same string."""
+    if s == "" or s != s.strip() or s[0] in PLAIN_START:
+        return False
+    if ": " in s or " #" in s or s.endswith(":") or any(c in s for c in "\t\n\r") or not s.isprintable():
+        return False
+    if flow and any(c in s for c in FLOW_CHARS):
+        return False
+    if DATE_RE.match(s):  # dates stay unquoted (created, updated, date); every reader takes them as dates or text
+        return True
+    try:
+        back = yaml.safe_load(f"k: [{s}]" if flow else f"k: {s}")
+    except yaml.YAMLError:
+        return False
+    return back == {"k": [s] if flow else s}  # catches true/no/null/~/12/012/1.0/.inf, read as another type
+
+
+def dump(value, flow: bool = False) -> str:
+    """One front matter value as YAML: plain when that reads back the same, else double-quoted (JSON escapes
+    `\\` and `"`, and its escapes are valid in a YAML double-quoted scalar)."""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, list):
-        return "[" + ", ".join(dump(v) for v in value) + "]"
-    if isinstance(value, int):
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(dump(v, flow=True) for v in value) + "]"
+    if isinstance(value, (int, float)):
         return str(value)
+    if isinstance(value, dt.date):
+        return value.isoformat()
     s = str(value)
-    if (
-        s == ""
-        or re.search(r"[:#\[\]{}&*!|>'\"%@`,]|^[-?\s]|\s$", s)
-        or s.lower() in ("true", "false", "null", "yes", "no")
-    ):
-        return json.dumps(s, ensure_ascii=False)
-    return s
+    return s if plain_ok(s, flow) else json.dumps(s, ensure_ascii=False)
+
+
+INT_RE = re.compile(r"^-?(?:0|[1-9]\d*)$")
+FLOAT_RE = re.compile(r"^-?(?:0|[1-9]\d*)\.\d+$")
 
 
 def parse_value(raw: str):
+    """A value given on the command line (`key=value`). Text is taken as written, so `Fix: retry #12` stays that
+    string (YAML would read it as a mapping and drop the `#12` as a comment). Only these are read as YAML: a
+    quoted string ("..." or '...'), a flow list [a, b], true/false, a plain integer or decimal. Empty removes."""
     if raw == "":
         return None
-    try:
-        v = yaml.safe_load(raw)
-    except yaml.YAMLError:
+    s = raw.strip()
+    if s[:1] in "\"'" and len(s) >= 2 and s[-1] == s[0]:
+        try:
+            v = yaml.safe_load(s)
+            if isinstance(v, str):
+                return v
+        except yaml.YAMLError:
+            pass
         return raw
-    return v.isoformat() if isinstance(v, dt.date) else v
+    if s.startswith("[") and s.endswith("]"):
+        try:
+            v = yaml.safe_load(s)
+        except yaml.YAMLError:
+            v = None
+        if isinstance(v, list) and all(isinstance(x, (str, int, float, bool, dt.date)) for x in v):
+            return [x.isoformat() if isinstance(x, dt.date) else x for x in v]
+        inner = s[1:-1].strip()  # `[#12, repo#13]`: YAML reads `#` as a comment; take the items as written
+        return [parse_value(x.strip()) for x in inner.split(",") if x.strip()] if inner else []
+    if s in ("true", "false"):
+        return s == "true"
+    if INT_RE.match(s):
+        return int(s)
+    if FLOAT_RE.match(s):
+        return float(s)
+    return raw
 
 
 SLUG_STOP_WORDS = frozenset(
@@ -604,7 +654,7 @@ def find_phase_dir(repo: Path, ref: str) -> Path:
         d = root / BACKLOG
         if not d.is_dir():
             d.mkdir(parents=True)
-            (d / "PHASE.md").write_text(BACKLOG_PHASE.format(reporter=reporter_for(repo, None), today=today()))
+            (d / "PHASE.md").write_text(BACKLOG_PHASE.format(reporter=dump(reporter_for(repo, None)), today=today()))
         return d
     for d in root.iterdir():
         m = PHASE_DIR_RE.match(d.name)
