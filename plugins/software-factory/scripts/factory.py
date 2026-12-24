@@ -3407,6 +3407,17 @@ def component_paths():
         return {}
     out, cur = {}, None
     for line in manifest.read_text().splitlines():
+        m = re.match(r"^\s*-\s*\{(.*)\}\s*(?:#.*)?$", line)
+        if m:  # a flow entry on one line: `- {id: ui-main, name: "UI - main view", parent: ui, path: frontend/src}`
+            cur = None
+            body = m.group(1)
+            comp = re.search(r"(?:^|,)\s*id:\s*[\"']?([\w.-]+)", body)
+            globs = (re.search(r"(?:^|,)\s*paths?:\s*\[([^\]]*)\]", body)
+                     or re.search(r"(?:^|,)\s*path:\s*([^,\[\]]+)", body))
+            if comp and globs:
+                out.setdefault(comp.group(1), []).extend(
+                    p.strip().strip("\"'") for p in globs.group(1).split(",") if p.strip())
+            continue
         m = re.match(r"^\s*-?\s*id:\s*[\"']?([\w.-]+)", line)
         if m:
             cur = m.group(1)
@@ -3529,7 +3540,8 @@ def component_ids():
         return None
     text = manifest.read_text()
     m = re.search(r"^components:\s*\n(.*?)(?=^\S|\Z)", text, re.M | re.S)
-    return set(re.findall(r"^\s*-?\s*id:\s*[\"']?([\w.-]+)", m.group(1), re.M)) if m else set()
+    # Block entries (`- id: ui`) and flow entries on one line (`- {id: ui-main, name: ..., parent: ui}`).
+    return set(re.findall(r"^\s*-?\s*\{?\s*id:\s*[\"']?([\w.-]+)", m.group(1), re.M)) if m else set()
 
 
 PHASE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9.-]*$")
