@@ -328,5 +328,40 @@ class CloseTask(EpicRepo):
         self.assertIn("uncommitted changes", err.getvalue())
 
 
+class ManifestComponents(unittest.TestCase):
+    """docs/project.yaml may write a component as a block entry or as a flow entry on one line (portfolio/v2)."""
+
+    MANIFEST = """schema: portfolio/v2
+name: demo
+components:
+  # areas at level 1
+  - id: ui
+    name: UI
+    path: frontend
+  - {id: ui-main, name: "UI - main view, board", parent: ui, path: frontend/src/BoardView.tsx}
+  - {id: ai, name: AI and agents}
+  - {id: backend-api, name: Backend - APIs, paths: [backend/api.py, "backend/routes"]}   # two globs
+relations: [{id: not-a-component}]
+"""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name)
+        (repo / "docs").mkdir()
+        (repo / "docs" / "project.yaml").write_text(self.MANIFEST)
+        patch = mock.patch.object(factory, "REPO", repo)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_ids_from_both_styles(self):
+        self.assertEqual(factory.component_ids(), {"ui", "ui-main", "ai", "backend-api"})
+
+    def test_paths_from_both_styles(self):
+        self.assertEqual(factory.component_paths(), {
+            "ui": ["frontend"], "ui-main": ["frontend/src/BoardView.tsx"],
+            "backend-api": ["backend/api.py", "backend/routes"]})
+
+
 if __name__ == "__main__":
     unittest.main()

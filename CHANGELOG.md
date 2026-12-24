@@ -2,6 +2,13 @@
 
 Versions are per plugin and tagged `<plugin>-v<version>`.
 
+## software-factory 0.20.1 — 2026-12-24
+
+The readiness check knows components written on one line. `docs/project.yaml` may list a component as
+`- {id: backend-api, name: "Backend - APIs", parent: backend}` (portfolio-map's templates do); `factory.py` read
+only `- id:` block entries, so a task naming such a component was refused ("component 'backend-api' is not in
+docs/project.yaml"). `component_ids` and `component_paths` read both.
+
 ## project-manager 0.3.5 — 2026-12-22
 
 `epic.py` writes front matter values that YAML reads back as written. Before, `epic.py set FILE "title=Fix: retry #12"`
